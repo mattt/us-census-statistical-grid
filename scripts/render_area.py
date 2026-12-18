@@ -63,19 +63,21 @@ def main() -> int:
 
     fig, ax = plt.subplots(figsize=(9, 7.5), dpi=150)
     ax.add_collection(PolyCollection(empty, facecolors="#e6e6e6", edgecolors="none"))
-    cells = PolyCollection(
-        [square(r) for r in full],
-        array=values,
-        cmap="viridis",
-        norm=LogNorm(vmin=1, vmax=max(values)),
-        edgecolors="none",
-    )
-    ax.add_collection(cells)
+    # Without any housing-unit addresses there is no scale to draw, only gray cells.
+    if full:
+        cells = PolyCollection(
+            [square(r) for r in full],
+            array=values,
+            cmap="viridis",
+            norm=LogNorm(vmin=1, vmax=max(values)),
+            edgecolors="none",
+        )
+        ax.add_collection(cells)
+        bar = fig.colorbar(cells, ax=ax, shrink=0.7)
+        bar.set_label("Housing-unit addresses per 1 km cell (log scale)")
     ax.autoscale_view()
     ax.set_aspect("equal")
     ax.set_axis_off()
-    bar = fig.colorbar(cells, ax=ax, shrink=0.7)
-    bar.set_label("Housing-unit addresses per 1 km cell (log scale)")
     ax.set_title(
         f"{args.title}: {len(rows):,} cells, {sum(values):,} housing-unit addresses",
         loc="left",

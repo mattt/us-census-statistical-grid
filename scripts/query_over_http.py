@@ -142,7 +142,8 @@ def main() -> int:
         group_quarters = sum(row[g] or 0 for row in rows)
     else:
         cells, housing, group_quarters = con.execute(
-            "SELECT count(*), sum(housing_unit_addresses), sum(group_quarters_addresses) "
+            "SELECT count(*), coalesce(sum(housing_unit_addresses), 0), "
+            "coalesce(sum(group_quarters_addresses), 0) "
             f"FROM read_parquet('{url}') {where}"
         ).fetchall()[0]
     seconds = time.monotonic() - start
