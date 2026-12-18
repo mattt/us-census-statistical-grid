@@ -14,7 +14,7 @@ from pmtiles.writer import write
 from census_grid import verify
 from census_grid.db import connect
 from census_grid.tiles import TileSettings, build_tiles
-from census_grid.verify import Place, verify_tiles
+from census_grid.verify import Place, tile_for, verify_tiles
 
 pytestmark = pytest.mark.skipif(
     shutil.which("tippecanoe") is None or shutil.which("pmtiles") is None,
@@ -156,3 +156,111 @@ def test_changed_header_fails(archive, tmp_path):
     _rewrite(path, corrupt, lambda tiles: None, max_lon_e7=east + 100_000)
     failed = _failed(con, source, corrupt)
     assert [m.split(" ")[0] for m in failed] == ["bounds"], failed
+
+
+# An archive of two regions, with empty cells kept, so that the Alaska fixture's
+# two cells near the antimeridian appear in the tiles around Alaska's place.
+TWO_REGIONS = TileSettings(RELEASE.label, GRID_YEAR, ["AK", "PRUSVI"], keep_empty=True)
+AK_PLACE = Place("the Alaska fixture cell", 51.96135, 179.865737)
+
+
+@pytest.fixture(scope="module")
+def two_regions(tmp_path_factory):
+    tmp_path = tmp_path_factory.mktemp("two-regions")
+    con = connect()
+    sources = [region_file(con, tmp_path, "AK"), region_file(con, tmp_path)]
+    path = tmp_path / "grid.pmtiles"
+    build_tiles(con, sources, RELEASE, GRID_YEAR, path, tmp_path / "work", keep_empty=True)
+    return con, sources, path
+
+
+def _failed_two(con, sources, path, monkeypatch) -> list[str]:
+    monkeypatch.setitem(verify.PLACES, "AK", AK_PLACE)
+    report = verify_tiles(con, path, sources, TWO_REGIONS)
+    return [message for ok, message in report.checks if not ok]
+
+
+def test_two_region_copy_passes(two_regions, tmp_path, monkeypatch):
+    con, sources, path = two_regions
+    copy = tmp_path / "copy.pmtiles"
+    _rewrite(path, copy, lambda tiles: None)
+    assert _failed_two(con, sources, copy, monkeypatch) == []
+
+
+def test_record_of_another_region_with_row_zero_fails(two_regions, tmp_path, monkeypatch):
+    """A record with the other region's prefix, in the tiles around San Juan,
+    is not a feature of the sampled region, so only the record check sees it."""
+    con, sources, path = two_regions
+
+    def edit(tiles):
+        layer = tiles[CENTER].layers[0]
+        feature = layer.features.add()
+        feature.CopyFrom(layer.features[0])
+        _set(layer, feature, "grid_id", string_value="AK_0000_0000")
+        _set(layer, feature, "housing_unit_addresses", int_value=12)
+
+    corrupt = tmp_path / "corrupt.pmtiles"
+    _rewrite(path, corrupt, edit)
+    failed = _failed_two(con, sources, corrupt, monkeypatch)
+    assert any("AK_0000_0000: row or column 0" in m for m in failed), failed
+
+
+def test_boolean_in_a_second_copy_fails(archive, tmp_path):
+    """A copy of a cell in a later tile, with False for a count of 0.
+    Python compares False equal to 0, so merged copies would not differ."""
+    con, source, path = archive
+    zoom = 10
+    x, y = tile_for(PLACE.lon, PLACE.lat, zoom)
+    east = (zoom, x + 1, y)
+
+    def edit(tiles):
+        layer = tiles[(zoom, x, y)].layers[0]
+        index = next(
+            i for i, f in enumerate(layer.features) if _value(layer, f, "grid_id") == "PV_0033_0222"
+        )
+        copy = tiles.setdefault(east, Tile())
+        if not copy.layers:
+            copy.layers.add().CopyFrom(layer)
+            del copy.layers[0].features[:]
+        target = copy.layers[0]
+        target.ClearField("keys")
+        target.ClearField("values")
+        target.keys.extend(layer.keys)
+        target.values.extend(layer.values)
+        feature = target.features.add()
+        feature.CopyFrom(layer.features[index])
+        _set(target, feature, "group_quarters_addresses", bool_value=False)
+
+    corrupt = tmp_path / "corrupt.pmtiles"
+    _rewrite(path, corrupt, edit)
+    failed = _failed(con, source, corrupt)
+    assert any("PV_0033_0222: a value that is not an integer" in m for m in failed), failed
+
+
+def _value(layer, feature, key: str):
+    index = list(layer.keys).index(key)
+    tags = feature.tags
+    for i in range(0, len(tags), 2):
+        if tags[i] == index:
+            # The value message sets exactly one of its typed fields.
+            ((_, value),) = layer.values[tags[i + 1]].ListFields()
+            return value
+    return None
+
+
+def test_record_without_an_id_is_reported_without_a_traceback(archive, tmp_path):
+    con, source, path = archive
+
+    def edit(tiles):
+        layer = tiles[(0, 0, 0)].layers[0]
+        feature = layer.features[0]
+        index = list(layer.keys).index("grid_id")
+        tags = list(feature.tags)
+        pairs = [tags[i : i + 2] for i in range(0, len(tags), 2) if tags[i] != index]
+        del feature.tags[:]
+        feature.tags.extend(t for pair in pairs for t in pair)
+
+    corrupt = tmp_path / "corrupt.pmtiles"
+    _rewrite(path, corrupt, edit)
+    failed = _failed(con, source, corrupt)
+    assert any("0/0/0 None: no grid_id" in m for m in failed), failed

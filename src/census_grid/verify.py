@@ -637,20 +637,48 @@ def decode_tile(data: bytes) -> tuple[int | None, list[tuple[Feature, dict[str, 
     return layer.get("extent"), features
 
 
+def record_problem(feature: Feature, prefixes: set[str]) -> str | None:
+    """Why one decoded record, before copies are merged, is malformed, or None.
+
+    Its ID must be a `GRID_ID` with the prefix of a region in the archive
+    and a row and column from 1, and its block size and counts must be integers;
+    a Boolean is not an integer, although Python compares False equal to 0."""
+    if not isinstance(feature.grid_id, str):
+        return "no grid_id"
+    match = GRID_ID_PATTERN.fullmatch(feature.grid_id)
+    if match is None:
+        return "malformed grid_id"
+    if match.group(1) not in prefixes:
+        return "prefix of no region in the archive"
+    if match.group(2) == "0000" or match.group(3) == "0000":
+        return "row or column 0"
+    if not feature.integral:
+        return "a value that is not an integer"
+    return None
+
+
 class TileReader:
-    def __init__(self, path: Path) -> None:
+    def __init__(self, path: Path, prefixes: set[str]) -> None:
         self._file = path.open("rb")
         self._reader = Reader(MmapSource(self._file))
+        self._prefixes = prefixes
         self.extents: dict[int | None, str] = {}
         """Each layer extent seen, with the first tile that has it."""
+        self.problems: dict[str, str] = {}
+        """Each malformed record seen, by tile and ID, with its problem."""
 
     def features(self, zoom: int, x: int, y: int) -> list[tuple[Feature, dict[str, Any]]]:
+        """Decode a tile, and check each record before copies in other tiles are merged.
+        Records without a text ID are reported, and left out of the result."""
         data = self._reader.get(zoom, x, y)
         if not data:
             return []
         extent, features = decode_tile(data)
         self.extents.setdefault(extent, f"{zoom}/{x}/{y}")
-        return features
+        for feature, _ in features:
+            if problem := record_problem(feature, self._prefixes):
+                self.problems[f"{zoom}/{x}/{y} {feature.grid_id}"] = problem
+        return [(f, g) for f, g in features if isinstance(f.grid_id, str)]
 
     def close(self) -> None:
         self._file.close()
@@ -764,7 +792,7 @@ def verify_tiles(
     """Check a PMTiles archive against the GeoParquet files it came from,
     and against the expected build settings."""
     report = Report(path.name)
-    reader = TileReader(path)
+    reader = TileReader(path, {s.region.prefix for s in sources})
     try:
         if not _check_tiles_metadata(con, report, path, sources, expected):
             return report
@@ -826,6 +854,12 @@ def verify_tiles(
                     size_at(zoom),
                     expected.keep_empty,
                 )
+        problems = [f"{k}: {v}" for k, v in reader.problems.items()]
+        report.check(
+            not problems,
+            f"{len(problems):,} malformed records in the decoded tiles, checked one by one "
+            "before copies are merged" + (f": {_sample(problems)}" if problems else ""),
+        )
         report.check(
             set(reader.extents) == {TILE_EXTENT},
             f"layer extents of the decoded tiles: "
