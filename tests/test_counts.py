@@ -23,10 +23,16 @@ def test_state_lists_keep_leading_zeros(con):
 def test_multiple_states_split_on_hyphen(con, tmp_path):
     lines = SAMPLE.read_text().splitlines()
     path = tmp_path / "multi.txt"
-    path.write_text("\n".join([lines[0], "CN_1000_2000|5|1|KY-OH|21-39|500000|500000"]) + "\n")
+    # Real rows from the CONUS file: two and three states in one cell.
+    rows = [
+        "CN_0119_0836|0|0|ID-WA|16-53|851999|0",
+        "CN_0444_0772|3|0|ID-OR-WA|16-41-53|853327|146673",
+    ]
+    path.write_text("\n".join([lines[0], *rows]) + "\n")
     load_counts(con, path)
-    assert con.execute("SELECT state_usps, state_fips FROM counts").fetchall() == [
-        (["KY", "OH"], ["21", "39"])
+    assert con.execute("SELECT state_usps, state_fips FROM counts ORDER BY grid_id").fetchall() == [
+        (["ID", "WA"], ["16", "53"]),
+        (["ID", "OR", "WA"], ["16", "41", "53"]),
     ]
 
 
