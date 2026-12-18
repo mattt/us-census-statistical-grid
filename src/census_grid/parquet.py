@@ -20,11 +20,15 @@ from census_grid.grid import CELL_SIZE_M, GridOrigin, parse_grid_id
 from census_grid.regions import REGIONS, Region
 from census_grid.release import Release
 
-ROW_GROUP_SIZE = 16_384
+ROW_GROUP_SIZE = 32_768
 """Rows per row group.
 
 The rows follow a Hilbert curve, so one row group covers a compact area
-of about 16,000 km², and a query for one county reads few row groups."""
+of about 33,000 km² at most.
+For a query for the cells around Portland, Oregon, over HTTP,
+this size read fewer bytes than 8,192, 16,384, or 65,536 rows,
+both for sums of counts and for every column;
+see the README."""
 
 ZSTD_LEVEL = 9
 GEOPARQUET_VERSION = "1.1.0"
@@ -209,6 +213,19 @@ def geo_metadata(projjson: dict[str, Any], bbox: list[float]) -> dict[str, Any]:
     }
 
 
+def leaf_paths(schema: pa.Schema) -> list[str]:
+    """The Parquet column paths of a schema's leaf fields, such as `bbox.xmin`."""
+    paths = []
+    for f in schema:
+        if pa.types.is_struct(f.type):
+            paths += [f"{f.name}.{child.name}" for child in f.type.fields]
+        elif pa.types.is_list(f.type):
+            paths.append(f"{f.name}.list.element")
+        else:
+            paths.append(f.name)
+    return paths
+
+
 def write_batches(
     reader: pa.RecordBatchReader,
     path: Path,
@@ -226,6 +243,8 @@ def write_batches(
         compression="zstd",
         compression_level=ZSTD_LEVEL,
         use_dictionary=[c for c in DICTIONARY_COLUMNS if c in schema.names],
+        # Min and max of WKB bytes cannot filter rows, and make the footer larger.
+        write_statistics=[c for c in leaf_paths(schema) if c != "geometry"],
         write_page_index=True,
     ) as writer:
         for batch in reader:
