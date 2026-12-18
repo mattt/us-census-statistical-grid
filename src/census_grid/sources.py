@@ -78,7 +78,7 @@ def ensure_downloaded(source: Source) -> Path:
     if its size still matches.
     """
     if source.path.exists() and source.manifest.exists():
-        expected = json.loads(source.manifest.read_text())["size"]
+        expected = _manifest_size(source.manifest)
         actual = source.path.stat().st_size
         if actual == expected:
             return source.path
@@ -112,10 +112,30 @@ def ensure_downloaded(source: Source) -> Path:
     if actual != expected:
         part_path.unlink(missing_ok=True)
         raise DownloadError(f"{source.url}: received {actual} bytes, expected {expected}")
+    # Remove the old manifest first, so that a failure between the two renames
+    # leaves a file without a manifest, which the next run downloads again.
+    source.manifest.unlink(missing_ok=True)
     part_path.replace(source.path)
-    source.manifest.write_text(json.dumps({"url": source.url, "size": expected}) + "\n")
+    _write_atomically(source.manifest, json.dumps({"url": source.url, "size": expected}) + "\n")
     _log(f"saved {source.path} ({expected:,} bytes)")
     return source.path
+
+
+def _manifest_size(manifest: Path) -> int | None:
+    """Return the size that a manifest records, or None if the manifest is unreadable."""
+    try:
+        size = json.loads(manifest.read_text())["size"]
+    except OSError, ValueError, KeyError, TypeError:
+        return None
+    return size if isinstance(size, int) else None
+
+
+def _write_atomically(path: Path, text: str) -> None:
+    with tempfile.NamedTemporaryFile(
+        "w", dir=path.parent, prefix=path.name, suffix=".tmp", delete=False
+    ) as f:
+        f.write(text)
+    Path(f.name).replace(path)
 
 
 @contextlib.contextmanager
