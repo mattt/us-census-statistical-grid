@@ -58,7 +58,7 @@ The files of the November 2026 release, as built on 2026-12-18:
 | `grid_2026-11_himoi.parquet` | 29,869 | 820,434 |
 | `grid_2026-11_prusvi.parquet` | 16,331 | 457,331 |
 | `grid_2026-11_counts.parquet` | 9,899,369 | 145,641,749 |
-| `grid_2026-11.pmtiles` | 4,430,697 input features | 118,096,520 |
+| `grid_2026-11.pmtiles` | 4,430,697 input features | 118,096,600 |
 
 The 4,430,697 features are the cells and blocks that the pipeline gives tippecanoe.
 The archive stores 8,292,438 feature records in 15,364 tiles,
@@ -77,7 +77,7 @@ One row per grid cell, following [GeoParquet 1.1](https://geoparquet.org/release
 
 | Column | Type | Census name | Notes |
 | --- | --- | --- | --- |
-| `grid_id` | string | `GRID_ID` | `PP_RRRR_CCCC`, such as `CN_2934_4648` |
+| `grid_id` | string | `GRID_ID` | `PP_RRRR_CCCC`, such as `CN_1373_3476` |
 | `region` | string | | `AK`, `AS`, `CONUS`, `GUCNMI`, `HIMOI`, or `PRUSVI` |
 | `grid_row` | int32 | | `RRRR`; rows increase from north to south, from 1 |
 | `grid_col` | int32 | | `CCCC`; columns increase from west to east, from 1 |
@@ -113,9 +113,16 @@ the projected coordinates of the northwest corner of row 1, column 1.
 
 The rows follow a Hilbert curve over the cell centers,
 in row groups of 32,768 rows, compressed with zstd.
-Each row group so covers a compact area,
-and its minimum and maximum `centroid_lon`, `centroid_lat`, and `bbox` values
+Most row groups so cover a compact area,
+and their minimum and maximum `centroid_lon`, `centroid_lat`, and `bbox` values
 let a reader skip the row groups outside a query's area.
+Some row groups span much more:
+in the November 2026 files, the longer side of a row group's extent
+has a median of 343 km in Alaska and 289 km in CONUS,
+but one Alaska row group spans 1,829 by 1,227 km.
+AS, GUCNMI, HIMOI, and PRUSVI have fewer than 32,768 cells each,
+so each has one row group, which spans the whole region,
+up to 2,405 by 1,073 km for HIMOI.
 The `geometry` column has no statistics, because the minimum and maximum of WKB bytes
 cannot filter rows and make the footer larger.
 
@@ -148,9 +155,12 @@ Each feature has four properties:
 | ... | each zoom level doubles the block's edge |
 | 0 | blocks of 512 by 512 cells |
 
-A 1 km cell is about 3 pixels wide at zoom level 9 at the equator,
-and 5 pixels wide at 45 degrees of latitude,
-and each lower zoom level halves the size on screen;
+On a map whose tiles are 256 pixels wide,
+a 1 km cell is about 3 pixels wide at zoom level 9 at the equator,
+and 5 pixels wide at 45 degrees of latitude;
+with 512-pixel tiles it is twice as wide.
+In both cases,
+each lower zoom level halves the size on screen;
 doubling the block's edge keeps blocks at about the same number of pixels.
 Maps can overzoom the cells of zoom level 10 at higher zoom levels.
 
@@ -213,10 +223,13 @@ A map then needs one source, one URL, and one layer,
 and the regions do not overlap, so a tile holds the features of one region,
 except at the lowest zoom levels where a tile holds several.
 At zoom level 0 the one tile shows the whole country.
-A map that needs one region can use the archive's bounds,
-or `pmtiles extract --bbox` makes a smaller archive.
 The archive's bounds span almost all longitudes,
-because the regions lie on both sides of the antimeridian.
+because the regions lie on both sides of the antimeridian,
+so they do not help a map find one region.
+`pmtiles extract --bbox` keeps whole tiles,
+so at low zoom levels it keeps the features of other regions too.
+A map that needs only one region's features should use an archive of that region,
+such as the one that `census-grid build tiles PRUSVI` builds.
 
 ## Building
 
@@ -245,12 +258,15 @@ mise run verify    # check the outputs against the source files
 Or run the steps with the command-line tool:
 
 ```sh
-uv run census-grid download PRUSVI
-uv run census-grid build parquet PRUSVI
-uv run census-grid build tiles PRUSVI
-uv run census-grid verify parquet PRUSVI
-uv run census-grid verify tiles PRUSVI
+mise exec -- uv run census-grid download PRUSVI
+mise exec -- uv run census-grid build parquet PRUSVI
+mise exec -- uv run census-grid build tiles PRUSVI
+mise exec -- uv run census-grid verify parquet PRUSVI
+mise exec -- uv run census-grid verify tiles PRUSVI
 ```
+
+`mise exec --` runs a command with the tools that mise installs, such as uv,
+also in a shell where mise is not activated.
 
 Each command takes region names (all regions by default) and these options:
 
@@ -272,7 +288,11 @@ as are the GeoJSON features for tippecanoe.
 DuckDB's memory limit is 4 GB; data beyond it goes to the same directory.
 The full build downloads 732 MB (732,197,534 bytes).
 The cache and the outputs of one release take about 1.3 GB,
-and the tile build writes up to 1.6 GB of intermediate files while it runs.
+and the tile build needs about 2.1 GB of free space while it runs:
+the GeoJSON features for tippecanoe take 1.5 GB (1,520,523,607 bytes),
+and tippecanoe's own temporary files take more.
+The 2.1 GB is the largest drop in free disk space
+during one build of all regions on 2026-12-18.
 
 Measured on 2026-12-18, on an Apple silicon Mac with 14 cores and 36 GB of memory,
 with the downloads in the cache:
@@ -296,7 +316,8 @@ unless its sources match one to one:
 every `GRID_ID` must be well formed, with the region's prefix,
 and unique in the GeoPackage and in the count file;
 every cell must have a count row and every count row a cell;
-every count must be a whole number of at most 9 digits;
+every count and area in a cell row must be a whole number of 1 to 9 ASCII digits,
+and the two counts of the `TOTAL` row must be whole numbers of ASCII digits;
 and the count file's `TOTAL` row must equal the sums of its rows.
 It also refuses to build the counts file or the tiles
 from region files whose metadata names another region, release, or grid year.
@@ -304,9 +325,9 @@ from region files whose metadata names another region, release, or grid year.
 `census-grid verify parquet` compares each region file with its sources:
 the region, release, and grid year in its metadata;
 the row counts of the GeoParquet, the GeoPackage, and the count file;
-the count file read a second time, line by line in Python without DuckDB,
+the count file read line by line in Python, apart from the DuckDB parser,
 for malformed lines, its row count, its sums, and its `TOTAL` row;
-the `GRID_ID` values that do not join, which it lists;
+the `GRID_ID` values that do not join, of which it lists up to ten on each side;
 every value of every row;
 that the required columns, which are all but the state lists and the areas,
 have a value in every row;
@@ -354,9 +375,11 @@ outside the places that it checks.
 It compares bounding boxes, not polygon shapes,
 and only in the center tiles.
 
-`mise run check` runs Ruff, ty, and the unit tests, which need no download.
-The first run with an empty DuckDB extension directory, such as on a new machine,
-downloads DuckDB's `spatial` extension;
+`mise run check` runs Ruff, ty, and the unit tests,
+which need none of the Census Bureau's files.
+The unit tests, like the pipeline, need DuckDB's `spatial` extension:
+the first run with an empty DuckDB extension directory, such as on a new machine,
+downloads it;
 the query script also downloads the `httpfs` extension on its first run.
 
 Two scripts help a person look at the results.
@@ -424,9 +447,12 @@ A cell can lie in more than one state, and its counts are not split by state:
 `CN_1373_3476` touches Kentucky and Ohio and has 14 housing-unit addresses,
 with no way to tell how many are in each.
 So a sum over `list_contains(state_usps, 'OR')` counts addresses
-in the cells that touch Oregon, not the addresses in Oregon,
-and no query of these files gives the exact count for a state.
+in the cells that touch Oregon, not the addresses in Oregon.
 In the November 2026 release, 47,447 cells list more than one state.
+A state's exact total needs no allocation where every cell lists that state alone;
+all 1,735,630 Alaska cells, for example, list only `AK`.
+Where cells list more than one state, these files cannot split their counts,
+so no query of them gives the exact total of those states.
 
 ## Notes on the source files
 

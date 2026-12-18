@@ -160,8 +160,10 @@ but not over an area whose boundary cuts cells.
 - A cell can lie in more than one state, and its counts are not split by state.
   `CN_1373_3476`, for example, touches Kentucky and Ohio
   and has 14 housing-unit addresses.
-  So the counts of a state's cells are not the counts of the state,
-  and no exact total is possible for a boundary that cuts cells.
+  In the November 2026 release, 47,447 cells list more than one state.
+  Where a state's cells all list that state alone, as in Alaska,
+  their sums are the state's totals;
+  where cells list more than one state, no exact state total is possible.
 - The grid has interior gaps: two cells along the Rio Grande,
   which the Census Bureau describes as intended,
   and one in water off the coast of Maine.
@@ -183,5 +185,6 @@ in the union of all tiles at zoom levels 0 to 5 with the GeoParquet files,
 without checking which tile holds each feature;
 at every zoom level, they check the features in the 3 by 3 tiles
 around one place in each region,
-and the bounding boxes of the polygons in the center tile.
+and, in the center tile, the bounding boxes of the polygons
+of the expected blocks whose rectangles lie wholly inside that tile.
 They do not decode every tile at zoom levels 6 to 10.
