@@ -128,9 +128,13 @@ The counts file has the same columns without `geometry` and `bbox`.
 Each region has its own Albers equal-area conic projection;
 the `geo` metadata of each file gives it as PROJJSON,
 as GDAL converts it from the WKT in the Census Bureau's GeoPackage.
-No CRS has an EPSG code of its own.
+The files omit an identifier, such as an EPSG code, for each projected CRS;
+the PROJJSON gives each definition in full instead.
 The CONUS CRS, `NAD83 / Conus Albers`, is on the North American Datum 1983 (EPSG 6269);
-the other five are on an unnamed datum with the GRS 1980 ellipsoid.
+pyproj 3.8.0, with PROJ 9.8.1, identifies it as EPSG:5070,
+equal when axis order is ignored;
+check this with your own PROJ version before you rely on it.
+The other five are on an unnamed datum with the GRS 1980 ellipsoid.
 Rows follow a Hilbert curve over the cells, in row groups of 32,768 rows.
 
 The PMTiles archive has one layer, `grid`,
@@ -145,15 +149,19 @@ Cells and blocks without addresses are left out of the tiles.
 A block's polygon is an approximate display shape:
 the rectangle around the block's cells, with its four corners in longitude and latitude.
 The polygons of one zoom level can overlap, most at the lowest zoom levels.
-A block's `grid_id` is the ID of its northwest position,
+A block's `grid_id` is the ID of its nominal northwest position,
 which may have no cell in the Census grid.
-To sum counts from the tiles, count each `grid_id` once per zoom level;
-for exact sums over an area, use the Parquet files.
+To sum counts from the tiles, count each `grid_id` once per zoom level.
+The Parquet files give exact sums over whole cells,
+but not over an area whose boundary cuts cells.
 
 ## Notes
 
-- A cell can lie in more than one state, so the counts of a state's cells
-  are not the counts of the state.
+- A cell can lie in more than one state, and its counts are not split by state.
+  `CN_1373_3476`, for example, touches Kentucky and Ohio
+  and has 14 housing-unit addresses.
+  So the counts of a state's cells are not the counts of the state,
+  and no exact total is possible for a boundary that cuts cells.
 - The grid has interior gaps: two cells along the Rio Grande,
   which the Census Bureau describes as intended,
   and one in water off the coast of Maine.
@@ -167,8 +175,13 @@ and builds the tiles with tippecanoe.
 The build stops unless each region's cells and count rows match one to one
 and the count file's `TOTAL` row equals the sums of its rows.
 The checks compare the GeoParquet files with the sources:
-row counts, the join, the sums, every value, and the squares' sizes and positions.
-For the tiles, they compare every feature's ID and counts with the GeoParquet files
-at zoom levels 0 to 5, and, at every zoom level,
-the features in the tiles around one place in each region.
+row counts, the join, the sums, every value, missing values in the required columns,
+and the squares' sizes and positions.
+They compare the counts file with the region files, row by row.
+For the tiles, they compare the IDs, block sizes, and integer counts
+in the union of all tiles at zoom levels 0 to 5 with the GeoParquet files,
+without checking which tile holds each feature;
+at every zoom level, they check the features in the 3 by 3 tiles
+around one place in each region,
+and the bounding boxes of the polygons in the center tile.
 They do not decode every tile at zoom levels 6 to 10.

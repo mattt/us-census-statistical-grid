@@ -49,7 +49,7 @@ The same layout serves as a Hugging Face dataset repository;
 
 The files of the November 2026 release, as built on 2026-12-18:
 
-| File | Rows | Bytes |
+| File | Rows or features | Bytes |
 | --- | ---: | ---: |
 | `grid_2026-11_ak.parquet` | 1,735,630 | 44,533,993 |
 | `grid_2026-11_as.parquet` | 1,700 | 62,605 |
@@ -58,7 +58,11 @@ The files of the November 2026 release, as built on 2026-12-18:
 | `grid_2026-11_himoi.parquet` | 29,869 | 820,434 |
 | `grid_2026-11_prusvi.parquet` | 16,331 | 457,331 |
 | `grid_2026-11_counts.parquet` | 9,899,369 | 145,641,749 |
-| `grid_2026-11.pmtiles` | 4,430,697 features | 118,096,829 |
+| `grid_2026-11.pmtiles` | 4,430,697 input features | 118,096,520 |
+
+The 4,430,697 features are the cells and blocks that the pipeline gives tippecanoe.
+The archive stores 8,292,438 feature records in 15,364 tiles,
+because a feature that touches several tiles has a copy in each.
 
 The Parquet files are the same, byte for byte, each time they are built
 from the same sources with the same code.
@@ -95,9 +99,13 @@ The GeoPackage's software-assigned `ID` column is not kept.
 The `geo` metadata gives the region's CRS as PROJJSON,
 as GDAL converts it from the GeoPackage's WKT definition,
 and names `bbox` as the covering column.
-No CRS has an EPSG code of its own.
+The files omit an identifier, such as an EPSG code, for each projected CRS;
+the PROJJSON gives each definition in full instead.
 The CONUS CRS is named `NAD83 / Conus Albers`,
 and its datum, the North American Datum 1983, has the EPSG code 6269.
+pyproj 3.8.0, with PROJ 9.8.1, identifies the CONUS CRS as EPSG:5070
+and finds it equal to EPSG:5070 when axis order is ignored;
+check this with your own PROJ version before you rely on it.
 The CRS of the other five regions have an unnamed datum on the GRS 1980 ellipsoid.
 The file's metadata also has a `census_grid` key
 with the release, the grid year, the region, the source URLs, and the grid's origin:
@@ -127,7 +135,7 @@ Each feature has four properties:
 
 | Property | Type | Value |
 | --- | --- | --- |
-| `grid_id` | string | the `GRID_ID` of the cell, or of the northwest cell of the block |
+| `grid_id` | string | the `GRID_ID` of the cell, or the ID of the block's nominal northwest position, which may have no cell |
 | `block_size` | number | the block's edge length in cells: 1 for a cell |
 | `housing_unit_addresses` | number | the sum over the block's cells |
 | `group_quarters_addresses` | number | the sum over the block's cells |
@@ -173,8 +181,11 @@ count each `grid_id` once per zoom level:
 a feature near a tile's edge appears in each tile that it touches,
 with the same ID and counts.
 Do not sum the features under an area of the map
-from polygons that overlap at low zoom levels;
-for exact sums over an area, use the Parquet files.
+from polygons that overlap at low zoom levels.
+The Parquet files give exact sums over whole cells.
+They cannot give exact totals for an area whose boundary cuts cells,
+such as a state:
+a cell that touches two states has one count, with no split by state.
 
 tippecanoe runs with dropping, simplification, and the tile size limits turned off,
 so no cell or block is dropped or thinned.
@@ -186,7 +197,7 @@ all regions, with an earlier version of the pipeline,
 whose archive metadata did not hold the grid year;
 so the first archive's size differs from that of the release's archive above:
 
-| | Features | Archive bytes | Intermediate GeoJSON bytes | Build time |
+| | Input features | Archive bytes | Intermediate GeoJSON bytes | Build time |
 | --- | ---: | ---: | ---: | ---: |
 | Cells without addresses left out | 4,430,697 | 118,097,227 | 1,520,523,607 | 64 s |
 | Every cell kept | 13,216,266 | 342,506,023 | 4,554,934,346 | 164 s |
@@ -270,8 +281,8 @@ with the downloads in the cache:
 | --- | ---: | ---: |
 | `build parquet` (all regions, with the counts file) | 24 s | 4.8 GB |
 | `build tiles` (all regions) | 66 s | 2.0 GB |
-| `verify parquet` (all regions) | 24 s | 4.9 GB |
-| `verify tiles` (all regions) | 169 s | 1.5 GB |
+| `verify parquet` (all regions) | 25 s | 5.3 GB |
+| `verify tiles` (all regions) | 192 s | 1.4 GB |
 
 The times exclude downloads; the peak memory is the maximum resident set size.
 
@@ -297,13 +308,17 @@ the count file read a second time, line by line in Python without DuckDB,
 for malformed lines, its row count, its sums, and its `TOTAL` row;
 the `GRID_ID` values that do not join, which it lists;
 every value of every row;
+that the required columns, which are all but the state lists and the areas,
+have a value in every row;
 that each polygon is a 1 km square, axis-aligned, at the position of its row and column,
 within 10⁻⁶ m;
 that the Census centroids match the squares' centers within 10⁻⁵ degrees;
 the `geo` metadata;
 and `gpio check spec`.
 When it checks all regions, it also requires the counts file,
-and checks its metadata, its rows, and its order against the region files.
+and checks its release, grid year, and list of region files,
+and that each of its rows equals the row at the same position
+in the region files, read in the order AK, AS, CONUS, GUCNMI, HIMOI, PRUSVI.
 
 `census-grid verify tiles` takes the same `--keep-empty` and `--max-zoom` options
 as `build tiles`, and computes what the archive should hold
@@ -316,21 +331,28 @@ It checks:
 - that the archive's bounds equal, within 10⁻⁵ degrees,
   the extent of the corners of every expected cell and block polygon,
   or span all longitudes when a polygon crosses the antimeridian;
-- at zoom levels 0 to 5, in every tile, that the set of `grid_id` values
-  equals the set of expected blocks, with the same counts and block size,
+- at zoom levels 0 to 5, that the set of `grid_id` values in the union of all tiles
+  equals the set of expected blocks, with the same integer counts and block size,
   and that copies of a feature in adjacent tiles agree;
-- at every zoom level, in the 3 by 3 tiles around one place in each region,
+  it does not check which tile holds each feature;
+- at every zoom level, in the union of the 3 by 3 tiles around one place in each region,
   such as Portland, Oregon,
-  that each feature has the zoom level's block size and starts at a block's first row
-  and column, that its counts equal the sums of its cells,
-  and that no expected block with a cell in those tiles is missing;
-- in the center tile of those 3 by 3, that each polygon wholly inside the tile
-  lies within 3 tile units, of 4,096, of its expected rectangle.
+  that each feature of the region is an expected block,
+  with the zoom level's block size, integer counts equal to the sums of its cells,
+  and alignment to a block's first row and column;
+  that every other feature has a well-formed ID with the prefix of a region in the archive;
+  and that no expected block with a cell centroid in those tiles is missing;
+- in the center tile of those 3 by 3, that the tile holds every expected block
+  whose rectangle lies wholly inside it,
+  and that each such polygon's bounding box lies within 3 tile units, of 4,096,
+  of its expected rectangle's;
+- that every tile it decodes has a layer extent of 4,096.
 
 It does not decode every tile at zoom levels 6 to 10,
 so it does not prove that every feature at those levels is present and correct
 outside the places that it checks.
-It does not compare the polygons outside the center tiles.
+It compares bounding boxes, not polygon shapes,
+and only in the center tiles.
 
 `mise run check` runs Ruff, ty, and the unit tests, which need no download.
 The first run with an empty DuckDB extension directory, such as on a new machine,
@@ -398,9 +420,13 @@ ORDER BY housing_unit_addresses DESC
 LIMIT 10;
 ```
 
-A cell can lie in more than one state,
-so a sum over `list_contains(state_usps, 'OR')` counts addresses
-in the cells that touch Oregon, not the addresses in Oregon.
+A cell can lie in more than one state, and its counts are not split by state:
+`CN_1373_3476` touches Kentucky and Ohio and has 14 housing-unit addresses,
+with no way to tell how many are in each.
+So a sum over `list_contains(state_usps, 'OR')` counts addresses
+in the cells that touch Oregon, not the addresses in Oregon,
+and no query of these files gives the exact count for a state.
+In the November 2026 release, 47,447 cells list more than one state.
 
 ## Notes on the source files
 
