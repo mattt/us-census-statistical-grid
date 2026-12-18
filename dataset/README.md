@@ -45,38 +45,18 @@ configs:
 
 # U.S. Census Bureau Statistical Grid: address counts
 
-> **Draft.** This card describes files that have not been published.
+> **Draft.** These files are unpublished.
 
-The [U.S. Census Bureau Statistical Grid](https://www.census.gov/geographies/grids.html)
-divides the United States, Puerto Rico, and the Island Areas
-into cells of 1 km by 1 km.
-For each cell, the Census Bureau's Address Count Listing Files give
-the number of addresses of housing units and of group quarters.
-This dataset joins the counts to the cells' polygons,
-as GeoParquet files and as a PMTiles archive of vector tiles.
+This dataset joins housing-unit and group-quarters address counts
+to the 1 km by 1 km cells of the
+[U.S. Census Bureau Statistical Grid](https://www.census.gov/geographies/grids.html)
+across the United States, Puerto Rico, and the Island Areas.
 
 **The U.S. Census Bureau does not endorse this dataset.**
 
-## Source
-
-U.S. Census Bureau, Statistical Grid:
-the 2026 grid spatial files (GeoPackage), from
-<https://www2.census.gov/geo/grids/2026/spatial/>,
-and the Address Count Listing Files of the November 2026 release (`112026`), from
-<https://www2.census.gov/geo/grids/2026/data/>.
-The files were downloaded on 2026-12-18.
-
-The Census Bureau releases address counts twice a year,
-from the July and November benchmarks of its Master Address File.
-Each release here is a directory named `YYYY-MM` and a split named `release_YYYY_MM`.
-
-## License
-
-The source data is a work of the U.S. Census Bureau, a United States government agency.
-The converted files in this dataset are released under
-[CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/).
-
 ## Files
+
+Each release has a `YYYY-MM` directory and a `release_YYYY_MM` split.
 
 ```
 2026-11/
@@ -106,12 +86,12 @@ from datasets import load_dataset
 counts = load_dataset("mattt/us-census-statistical-grid", "counts", split="release_2026_11")
 ```
 
-DuckDB can also query a file in place over HTTP and read only the row groups it needs.
+DuckDB can read just the required row groups over HTTP.
 
 ## Schema
 
-Each region file has one row per cell and follows GeoParquet 1.1.
-The counts file has the same columns without `geometry` and `bbox`.
+Regional GeoParquet 1.1 files have one row per cell.
+The counts file omits only `geometry` and `bbox`.
 
 | Column | Type | Census name | Description |
 | --- | --- | --- | --- |
@@ -130,65 +110,81 @@ The counts file has the same columns without `geometry` and `bbox`.
 | `geometry` | binary (WKB) | | the cell's square, in the region's Albers projection, in meters |
 | `bbox` | struct | | `xmin`, `ymin`, `xmax`, `ymax` of `geometry` |
 
-Each region has its own Albers equal-area conic projection;
-the `geo` metadata of each file gives it as PROJJSON,
-as GDAL converts it from the WKT in the Census Bureau's GeoPackage.
-The files omit an identifier, such as an EPSG code, for each projected CRS;
-the PROJJSON gives each definition in full instead.
-The CONUS CRS, `NAD83 / Conus Albers`, is on the North American Datum 1983 (EPSG 6269);
-pyproj 3.8.0, with PROJ 9.8.1, identifies it as EPSG:5070,
-equal when axis order is ignored;
-check this with your own PROJ version before you rely on it.
-The other five are on an unnamed datum with the GRS 1980 ellipsoid.
-Rows follow a Hilbert curve over the cells, in row groups of 32,768 rows.
+Rows follow a Hilbert curve in groups of 32,768.
+Each region's `geo` metadata includes its full Albers equal-area conic projection
+in PROJJSON (converted from GeoPackage WKT by GDAL)
+but omits the projected CRS identifier.
 
-The PMTiles archive has one layer, `grid`,
-with the properties `grid_id`, `block_size`, `housing_unit_addresses`,
-and `group_quarters_addresses`.
+CONUS uses `NAD83 / Conus Albers` on North American Datum 1983 (EPSG 6269).
+pyproj 3.8.0 with PROJ 9.8.1 identifies it as EPSG:5070
+and finds the two equal when ignoring axis order.
+Check with your PROJ version before relying on this.
+The other five regions use an unnamed datum on the GRS 1980 ellipsoid.
+
+## Vector tiles
+
+The only PMTiles layer, `grid`, has properties `grid_id`, `block_size`,
+`housing_unit_addresses`, and `group_quarters_addresses`.
+Tiles omit cells and blocks without addresses.
+
 Zoom levels 9 and 10 show 1 km cells.
-Each lower zoom level shows blocks of twice the edge length,
-down to 512 by 512 cells at zoom level 0,
-whose counts are the sums of their cells.
-Cells and blocks without addresses are left out of the tiles.
+Each lower level doubles the block's edge, reaching 512 by 512 cells at level 0.
+Blocks sum the counts of their cells.
 
-A block's polygon is an approximate display shape:
-the rectangle around the block's cells, with its four corners in longitude and latitude.
-The polygons of one zoom level can overlap, most at the lowest zoom levels.
-A block's `grid_id` is the ID of its nominal northwest position,
-which may have no cell in the Census grid.
-To sum counts from the tiles, count each `grid_id` once per zoom level.
-The Parquet files give exact sums over whole cells,
-but not over an area whose boundary cuts cells.
+Count each `grid_id` once per zoom level.
+A block's `grid_id` names its nominal northwest position, which may have no cell.
 
-## Notes
+For display, a rectangle surrounds each block's cells,
+with four corners in longitude and latitude.
+These approximate polygons can overlap within a zoom level,
+especially at low levels.
 
-- A cell can lie in more than one state, and its counts are not split by state.
-  `CN_1373_3476`, for example, touches Kentucky and Ohio
-  and has 14 housing-unit addresses.
-  In the November 2026 release, 47,447 cells list more than one state.
-  Where a state's cells all list that state alone, as in Alaska,
-  their sums are the state's totals;
-  where cells list more than one state, no exact state total is possible.
-- The grid has interior gaps: two cells along the Rio Grande,
-  which the Census Bureau describes as intended,
-  and one in water off the coast of Maine.
-- Some cells extend past the 12-nautical-mile limit, as the Census Bureau describes.
+## Coverage
 
-## How the dataset was made
+Parquet gives exact totals only for whole cells.
+In the November 2026 release, 47,447 cells list more than one state.
+For example, `CN_1373_3476` touches Kentucky and Ohio,
+and its 14 housing-unit addresses aren't split by state.
+Where a state's cells all list that state alone, as in Alaska,
+their sums are the state's totals;
+where cells list more than one state, you can't get exact state totals.
 
-The `census-grid` pipeline downloads the source files,
-joins them with DuckDB, writes the GeoParquet files with pyarrow,
-and builds the tiles with tippecanoe.
-The build stops unless each region's cells and count rows match one to one
-and the count file's `TOTAL` row equals the sums of its rows.
-The checks compare the GeoParquet files with the sources:
-row counts, the join, the sums, every value, missing values in the required columns,
-and the squares' sizes and positions.
-They compare the counts file with the region files, row by row.
-For the tiles, they compare the IDs, block sizes, and integer counts
-in the union of all tiles at zoom levels 0 to 5 with the GeoParquet files,
-without checking which tile holds each feature;
-at every zoom level, they check the features in the 3 by 3 tiles
+The Census Bureau notes two intentional gaps along the Rio Grande
+and cells extending past the 12-nautical-mile limit.
+Another gap lies offshore from Maine.
+
+## Source
+
+U.S. Census Bureau, Statistical Grid:
+the 2026 grid spatial files (GeoPackage), from
+<https://www2.census.gov/geo/grids/2026/spatial/>,
+and the Address Count Listing Files of the November 2026 release (`112026`), from
+<https://www2.census.gov/geo/grids/2026/data/>.
+The files were downloaded on 2026-12-18.
+
+The Census Bureau releases counts twice yearly
+from July and November Master Address File benchmarks.
+
+## License
+
+The source data is a work of the U.S. Census Bureau, a United States government agency.
+The converted files in this dataset are released under
+[CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/).
+
+## Build and verification
+
+`census-grid` downloads the sources, joins them with DuckDB,
+writes GeoParquet with pyarrow, and builds tiles with tippecanoe.
+The build requires a one-to-one match between cells and count rows
+and sums matching `TOTAL` in each region.
+
+Checks compare GeoParquet with the sources for row counts, joins, sums,
+every value, missing required values, and square sizes and positions.
+They compare the counts file with regional files row by row.
+
+For zoom levels 0 to 5, checks compare IDs, block sizes, and integer counts
+in the union of all tiles against GeoParquet, without checking tile assignment.
+At every zoom level, they check the features in the 3 by 3 tiles
 around one place in each region,
 and, in the center tile, the bounding boxes of the polygons
 of the expected blocks whose rectangles lie wholly inside that tile.

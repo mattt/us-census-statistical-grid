@@ -1,33 +1,20 @@
 # us-census-statistical-grid
 
-This repository holds `census-grid`, a small pipeline that converts the
+This repository holds `census-grid`, which converts the
 [U.S. Census Bureau Statistical Grid](https://www.census.gov/geographies/grids.html)
-and its address counts to GeoParquet and PMTiles.
+and its housing-unit and group-quarters address counts to GeoParquet and PMTiles.
 
-The Statistical Grid divides the United States, Puerto Rico, and the Island Areas
-into cells of 1 km by 1 km, in six regions, each with its own
-Albers equal-area conic projection.
-The Census Bureau publishes the cells as shapefiles, GeoPackages, and file geodatabases,
-and the counts of housing-unit and group-quarters addresses in each cell
-as pipe-delimited text files, the Address Count Listing Files,
-twice a year.
-
-This pipeline produces:
-
-- one **GeoParquet** file per region, with each cell's polygon and its counts,
-  which DuckDB and other tools can query in place, also over HTTP;
-- one **Parquet** file of the counts of all regions, without polygons;
-- one **PMTiles** archive of vector tiles for a web map,
-  with the cells at high zoom levels and blocks of cells with summed counts below them.
+Use **GeoParquet** for cell polygons and counts by region,
+**Parquet** for counts across all six regions, or **PMTiles** for web maps.
 
 The outputs come from the November 2026 release (`112026`) of the address counts
 and the 2026 grid.
 **The U.S. Census Bureau does not endorse these outputs or this pipeline.**
 
-## Outputs
+## Files
 
-`census-grid` writes one directory per release under the output directory
-(`./output` by default):
+Releases use separate directories under `./output` by default.
+The `YYYY-MM` in each filename lets you store releases together.
 
 ```
 output/
@@ -42,12 +29,10 @@ output/
     └── grid_2026-11.pmtiles          all regions
 ```
 
-Each file name holds the release, as `YYYY-MM`,
-so that files from different releases can sit side by side.
-The same layout serves as a Hugging Face dataset repository;
-[`dataset/README.md`](dataset/README.md) is a draft dataset card for it.
+[`dataset/README.md`](dataset/README.md) is a draft Hugging Face dataset card
+for this layout.
 
-The files of the November 2026 release, as built on 2026-12-18:
+### November 2026 release, built on 2026-12-18
 
 | File | Rows or features | Bytes |
 | --- | ---: | ---: |
@@ -60,20 +45,90 @@ The files of the November 2026 release, as built on 2026-12-18:
 | `grid_2026-11_counts.parquet` | 9,899,369 | 145,641,749 |
 | `grid_2026-11.pmtiles` | 4,430,697 input features | 118,096,600 |
 
-The 4,430,697 features are the cells and blocks that the pipeline gives tippecanoe.
-The archive stores 8,292,438 feature records in 15,364 tiles,
-because a feature that touches several tiles has a copy in each.
+tippecanoe takes 4,430,697 cells and blocks as input.
+Copying each feature into every tile it touches gives
+8,292,438 records in 15,364 tiles.
 
-The Parquet files are the same, byte for byte, each time they are built
-from the same sources with the same code.
-The archive is not:
-the order of the features in a tile can change from one build to the next,
-so the compressed tiles, and the archive's size, differ by some bytes,
-while each tile holds the same features.
+With the same code and sources, Parquet files match byte for byte.
+Each tile keeps the same features, but their order can change between builds,
+so the compressed bytes and archive size can differ.
 
-### Region GeoParquet files
+## Example queries
 
-One row per grid cell, following [GeoParquet 1.1](https://geoparquet.org/releases/v1.1.0/).
+Run [DuckDB](https://duckdb.org/) 2.0 in the release directory.
+Its `spatial` extension reads `geometry` as `GEOMETRY` with the region's CRS.
+
+### Addresses by region
+
+```sql
+SELECT region, count(*) AS cells,
+       sum(housing_unit_addresses) AS housing_unit_addresses,
+       sum(group_quarters_addresses) AS group_quarters_addresses
+FROM 'grid_2026-11_counts.parquet'
+GROUP BY region
+ORDER BY housing_unit_addresses DESC;
+```
+
+### Cells around Portland, Oregon, over HTTP
+
+Filtering by centroid lets DuckDB read just a few row groups.
+
+```sql
+INSTALL httpfs; LOAD httpfs;
+SELECT grid_id, housing_unit_addresses, geometry
+FROM 'https://example.com/2026-11/grid_2026-11_conus.parquet'
+WHERE centroid_lon BETWEEN -122.80 AND -122.50
+  AND centroid_lat BETWEEN 45.43 AND 45.62;
+```
+
+On 2026-12-18, selecting all columns with this filter returned 494 cells
+from a local HTTP server.
+DuckDB read 1,582,490 of 212,300,303 bytes
+in 4 range GET requests after 1 HEAD request.
+Summing both counts took 1,120,492 bytes
+in 5 range GET requests after 1 HEAD request.
+`scripts/query_over_http.py` repeats the measurement.
+
+### One cell in longitude and latitude
+
+```sql
+LOAD spatial;
+SELECT grid_id, ST_Transform(geometry, 'EPSG:4326', always_xy := true) AS polygon
+FROM 'grid_2026-11_conus.parquet'
+WHERE grid_id = 'CN_0444_0772';
+```
+
+### Blocks of 10 by 10 cells with the most housing-unit addresses
+
+```sql
+SELECT (grid_row - 1) // 10 AS block_row, (grid_col - 1) // 10 AS block_col,
+       sum(housing_unit_addresses) AS housing_unit_addresses
+FROM 'grid_2026-11_conus.parquet'
+GROUP BY ALL
+ORDER BY housing_unit_addresses DESC
+LIMIT 10;
+```
+
+### State boundaries
+
+Parquet gives exact sums only for whole cells.
+In the November 2026 release, 47,447 cells list multiple states.
+For example, `CN_1373_3476` touches Kentucky and Ohio,
+with no breakdown of its 14 housing-unit addresses by state.
+
+Summing over `list_contains(state_usps, 'OR')` counts all addresses
+in cells touching Oregon.
+A state whose cells all list only that state needs no allocation;
+all 1,735,630 Alaska cells, for example, list only `AK`.
+Where cells list multiple states, these files can't give exact totals for those states.
+
+## GeoParquet
+
+The grid divides the United States, Puerto Rico, and the Island Areas
+into 1 km by 1 km cells.
+Each region has its own Albers equal-area conic projection
+and one [GeoParquet 1.1](https://geoparquet.org/releases/v1.1.0/) file
+with one row per cell.
 
 | Column | Type | Census name | Notes |
 | --- | --- | --- | --- |
@@ -92,53 +147,57 @@ One row per grid cell, following [GeoParquet 1.1](https://geoparquet.org/release
 | `geometry` | binary (WKB) | | the cell's polygon, in the region's projection, in meters |
 | `bbox` | struct of 4 doubles | | `xmin`, `ymin`, `xmax`, `ymax` of the polygon |
 
-The `GRID_ID` prefix differs from the region's name for four regions:
-`CN` is CONUS, `GC` is GUCNMI, `HM` is HIMOI, and `PV` is PRUSVI.
-The GeoPackage's software-assigned `ID` column is not kept.
+The `GRID_ID` prefix differs from the region name for CONUS (`CN`),
+GUCNMI (`GC`), HIMOI (`HM`), and PRUSVI (`PV`).
+The GeoPackage's software-assigned `ID` is omitted.
 
-The `geo` metadata gives the region's CRS as PROJJSON,
-as GDAL converts it from the GeoPackage's WKT definition,
-and names `bbox` as the covering column.
-The files omit an identifier, such as an EPSG code, for each projected CRS;
-the PROJJSON gives each definition in full instead.
-The CONUS CRS is named `NAD83 / Conus Albers`,
-and its datum, the North American Datum 1983, has the EPSG code 6269.
-pyproj 3.8.0, with PROJ 9.8.1, identifies the CONUS CRS as EPSG:5070
-and finds it equal to EPSG:5070 when axis order is ignored;
-check this with your own PROJ version before you rely on it.
-The CRS of the other five regions have an unnamed datum on the GRS 1980 ellipsoid.
-The file's metadata also has a `census_grid` key
-with the release, the grid year, the region, the source URLs, and the grid's origin:
-the projected coordinates of the northwest corner of row 1, column 1.
+### Metadata
 
-The rows follow a Hilbert curve over the cell centers,
-in row groups of 32,768 rows, compressed with zstd.
-Most row groups so cover a compact area,
-and their minimum and maximum `centroid_lon`, `centroid_lat`, and `bbox` values
-let a reader skip the row groups outside a query's area.
-Some row groups span much more:
-in the November 2026 files, the longer side of a row group's extent
-has a median of 343 km in Alaska and 289 km in CONUS,
-but one Alaska row group spans 1,829 by 1,227 km.
-AS, GUCNMI, HIMOI, and PRUSVI have fewer than 32,768 cells each,
-so each has one row group, which spans the whole region,
+`geo` names `bbox` as the covering column and gives the full projected CRS
+as PROJJSON, converted by GDAL from GeoPackage WKT.
+It omits the projected CRS identifier, such as an EPSG code.
+
+CONUS uses `NAD83 / Conus Albers` on North American Datum 1983 (EPSG 6269).
+pyproj 3.8.0 with PROJ 9.8.1 identifies this CRS as EPSG:5070
+and finds it equal to EPSG:5070 when ignoring axis order.
+Check with your PROJ version before relying on this.
+The other five regions use an unnamed datum on the GRS 1980 ellipsoid.
+
+`census_grid` records the release, grid year, region, source URLs,
+and projected grid origin (northwest corner of row 1, column 1).
+
+Rows follow a Hilbert curve over cell centers,
+so most zstd-compressed groups of 32,768 rows cover a compact area.
+Readers can skip groups outside a query using minimum and maximum
+`centroid_lon`, `centroid_lat`, and `bbox` values.
+In the November 2026 files, the median of a group's longer side
+is 343 km in Alaska and 289 km in CONUS,
+but one Alaska group spans 1,829 by 1,227 km.
+AS, GUCNMI, HIMOI, and PRUSVI each have fewer than 32,768 cells,
+so each has one group spanning the whole region,
 up to 2,405 by 1,073 km for HIMOI.
-The `geometry` column has no statistics, because the minimum and maximum of WKB bytes
-cannot filter rows and make the footer larger.
+`geometry` omits these statistics because WKB byte ranges enlarge the footer
+without helping filter rows.
 
 ### Counts file
 
-`grid_2026-11_counts.parquet` has the same columns as the region files
-without `geometry` and `bbox`, for all regions,
-in the order AK, AS, CONUS, GUCNMI, HIMOI, PRUSVI and, within each region,
-in the order of the region file.
-Its `census_grid` metadata names the release, the grid year, and the region files.
+`grid_2026-11_counts.parquet` combines AK, AS, CONUS, GUCNMI, HIMOI, and PRUSVI
+in that order, preserving row order and all columns except `geometry` and `bbox`.
+Its `census_grid` metadata lists the release, grid year, and region files.
 
-### PMTiles archive
+## PMTiles
 
-The archive holds Mapbox Vector Tiles in Web Mercator, in one layer named `grid`,
-from zoom level 0 to 10.
-Each feature has four properties:
+One source, URL, and layer (`grid`) serve all six regions
+as Mapbox Vector Tiles in Web Mercator at zoom levels 0 to 10.
+Regions don't overlap, so only the lowest levels mix regions in a tile.
+At level 0, one tile covers the country.
+
+The archive's bounds span almost all longitudes,
+because the regions lie on both sides of the antimeridian,
+so they can't locate one region.
+`pmtiles extract --bbox` keeps whole tiles, with other regions' features at low levels.
+For one region's features alone, build that region's archive,
+such as with `census-grid build tiles PRUSVI`.
 
 | Property | Type | Value |
 | --- | --- | --- |
@@ -155,107 +214,80 @@ Each feature has four properties:
 | ... | each zoom level doubles the block's edge |
 | 0 | blocks of 512 by 512 cells |
 
-On a map whose tiles are 256 pixels wide,
-a 1 km cell is about 3 pixels wide at zoom level 9 at the equator,
-and 5 pixels wide at 45 degrees of latitude;
-with 512-pixel tiles it is twice as wide.
-In both cases,
-each lower zoom level halves the size on screen;
+With 256-pixel tiles, a 1 km cell is about 3 pixels wide at zoom level 9 at the equator,
+and 5 pixels wide at 45 degrees of latitude; 512-pixel tiles double that.
+Each lower zoom level halves the size on screen;
 doubling the block's edge keeps blocks at about the same number of pixels.
-Maps can overzoom the cells of zoom level 10 at higher zoom levels.
+Maps can overzoom the level 10 cells.
 
-Blocks follow the region's rows and columns:
-the block of size *n* that holds a cell is
+### Counting addresses
+
+Count each `grid_id` once per zoom level.
+Adjacent tiles repeat IDs and counts for shared features.
+Each cell belongs to exactly one block per level.
+For size *n*, the block's row and column are
 (`(grid_row - 1) // n`, `(grid_col - 1) // n`).
-So every block's counts are true sums of its cells at every zoom level,
-and each cell is in exactly one block of each zoom level.
 
-**Block polygons are approximate display shapes.**
-A block's polygon is the rectangle, in the region's projection,
-from the first to the last row and column of the block that have a cell in the grid,
-transformed to longitude and latitude by its four corners.
-The polygon is not the union of the block's cells.
-In the projected grid, the blocks of one zoom level do not overlap,
-but their longitude and latitude rectangles can overlap,
-most at the lowest zoom levels, where a block spans hundreds of kilometers.
-At zoom level 0, for example, 23 pairs of the 72 features overlap.
-Blocks that cross the antimeridian in Alaska keep their shape.
+A block's `grid_id` gives its nominal northwest position (`first_row`, `first_col`).
+At level 0, 38 of 72 block IDs have no corresponding Census cell.
 
-**A block's `grid_id` names a position, not always a cell.**
-It is the ID of the block's northwest position, row `first_row` and column `first_col`,
-and that position may have no cell in the Census grid.
-At zoom level 0, 38 of the 72 block IDs are not Census cells.
+**Block counts are exact sums, but polygons are approximate.**
+In the region's projection, each rectangle spans the block's first and last
+rows and columns containing cells.
+The pipeline transforms its four corners to longitude and latitude
+without taking the union of the cells.
 
-To count addresses from the tiles without double counting,
-count each `grid_id` once per zoom level:
-a feature near a tile's edge appears in each tile that it touches,
-with the same ID and counts.
-Do not sum the features under an area of the map
-from polygons that overlap at low zoom levels.
-The Parquet files give exact sums over whole cells.
-They cannot give exact totals for an area whose boundary cuts cells,
-such as a state:
-a cell that touches two states has one count, with no split by state.
+At each level, projected blocks don't overlap.
+Their display polygons can overlap, especially at the lowest levels,
+where blocks span hundreds of kilometers.
+At level 0, 23 pairs of the 72 features overlap.
+In Alaska, blocks crossing the antimeridian keep their shape.
+Don't sum counts over overlapping polygons to get an area total.
 
-tippecanoe runs with dropping, simplification, and the tile size limits turned off,
-so no cell or block is dropped or thinned.
+### Empty cells
 
-**Cells without addresses are left out of the tiles.**
-A cell or block appears only if it has at least one address of either kind.
-Measured on 2026-12-18 with two separate builds of the November 2026 release,
-all regions, with an earlier version of the pipeline,
-whose archive metadata did not hold the grid year;
-so the first archive's size differs from that of the release's archive above:
+By default, tiles omit cells and blocks without addresses of either kind.
+Only 12,973 of Alaska's 1,735,630 cells have addresses.
+The archive is 2.9 times smaller, and maps lose only grid outlines
+over empty land and water.
+GeoParquet keeps every cell.
+
+Use `census-grid build tiles --keep-empty` to include empty cells.
+tippecanoe runs without dropping, simplification, or tile size limits,
+so it keeps every input cell and block without thinning.
+
+Both builds below used all regions of the November 2026 release on 2026-12-18.
+The earlier pipeline omitted the grid year from metadata,
+so the first archive size differs from the release.
 
 | | Input features | Archive bytes | Intermediate GeoJSON bytes | Build time |
 | --- | ---: | ---: | ---: | ---: |
 | Cells without addresses left out | 4,430,697 | 118,097,227 | 1,520,523,607 | 64 s |
 | Every cell kept | 13,216,266 | 342,506,023 | 4,554,934,346 | 164 s |
 
-Leaving them out makes the archive 2.9 times smaller.
-Alaska alone has 1,735,630 cells, and 12,973 of them have addresses.
-A map loses only the outline of the grid over empty land and water,
-and the GeoParquet files still hold every cell.
-`census-grid build tiles --keep-empty` builds the other variant.
-
-**One archive holds all six regions.**
-A map then needs one source, one URL, and one layer,
-and the regions do not overlap, so a tile holds the features of one region,
-except at the lowest zoom levels where a tile holds several.
-At zoom level 0 the one tile shows the whole country.
-The archive's bounds span almost all longitudes,
-because the regions lie on both sides of the antimeridian,
-so they do not help a map find one region.
-`pmtiles extract --bbox` keeps whole tiles,
-so at low zoom levels it keeps the features of other regions too.
-A map that needs only one region's features should use an archive of that region,
-such as the one that `census-grid build tiles PRUSVI` builds.
-
 ## Building
 
-The pipeline needs [mise](https://mise.jdx.dev/),
+Install [mise](https://mise.jdx.dev/),
 [tippecanoe](https://github.com/felt/tippecanoe),
-and the [`pmtiles`](https://github.com/protomaps/go-pmtiles) command-line tool.
-On macOS, install them with Homebrew:
+and the [`pmtiles` CLI](https://github.com/protomaps/go-pmtiles).
+On macOS, use Homebrew.
 
 ```sh
 brew bundle
 mise install
 ```
 
-mise installs Python and [uv](https://docs.astral.sh/uv/),
-and uv installs the Python dependencies from `uv.lock`.
-The checks also run the GeoParquet validator from
-[geoparquet-io](https://pypi.org/project/geoparquet-io/) with `uvx`.
+mise installs Python and [uv](https://docs.astral.sh/uv/).
+uv installs dependencies from `uv.lock`.
 
-Then build and check everything:
+### All regions
 
 ```sh
 mise run build     # download, GeoParquet, counts file, PMTiles
 mise run verify    # check the outputs against the source files
 ```
 
-Or run the steps with the command-line tool:
+### One region
 
 ```sh
 mise exec -- uv run census-grid download PRUSVI
@@ -265,10 +297,9 @@ mise exec -- uv run census-grid verify parquet PRUSVI
 mise exec -- uv run census-grid verify tiles PRUSVI
 ```
 
-`mise exec --` runs a command with the tools that mise installs, such as uv,
-also in a shell where mise is not activated.
+`mise exec --` provides mise's tools, such as uv, in shells where mise isn't activated.
 
-Each command takes region names (all regions by default) and these options:
+Commands accept region names and default to all regions.
 
 | Option | Default |
 | --- | --- |
@@ -277,25 +308,29 @@ Each command takes region names (all regions by default) and these options:
 | `--cache-dir DIR` | `$CENSUS_GRID_CACHE_DIR`, or the user cache directory, such as `~/Library/Caches/census-grid` |
 | `-o`, `--output-dir DIR` | `$CENSUS_GRID_OUTPUT_DIR`, or `./output` |
 
-A later release is one option away, such as `--release 2027-07`,
-which reads `<REGION>_Grid_ACLF_072027.txt`.
+For example, `--release 2027-07` reads `<REGION>_Grid_ACLF_072027.txt`.
 
-Downloads go to the cache directory and are reused;
-a download is kept only if its size equals the server's `Content-Length`.
-The GeoPackages are extracted to the cache's `work` directory
-and removed when each step ends,
-as are the GeoJSON features for tippecanoe.
-DuckDB's memory limit is 4 GB; data beyond it goes to the same directory.
-The full build downloads 732 MB (732,197,534 bytes).
-The cache and the outputs of one release take about 1.3 GB,
-and the tile build needs about 2.1 GB of free space while it runs:
-the GeoJSON features for tippecanoe take 1.5 GB (1,520,523,607 bytes),
-and tippecanoe's own temporary files take more.
+Commands return 0 on success, 1 on error, 2 on usage error,
+or 3 on verification failure.
+
+### Build time and resources
+
+A full build downloads 732 MB (732,197,534 bytes).
+Only downloads matching `Content-Length` are cached for reuse.
+One release takes about 1.3 GB including the cache.
+Tiling needs about 2.1 GB of free space while it runs:
+1.5 GB (1,520,523,607 bytes) of GeoJSON for tippecanoe,
+plus tippecanoe's own temporary files.
 The 2.1 GB is the largest drop in free disk space
 during one build of all regions on 2026-12-18.
 
-Measured on 2026-12-18, on an Apple silicon Mac with 14 cores and 36 GB of memory,
-with the downloads in the cache:
+Each step removes extracted GeoPackages and tippecanoe GeoJSON
+from the cache's `work` directory on exit.
+DuckDB writes data beyond its 4 GB memory limit there too.
+
+Measurements on 2026-12-18 used an Apple silicon Mac (14 cores, 36 GB)
+with downloads already cached.
+Peak memory is maximum resident set size.
 
 | Step | Time | Peak memory |
 | --- | ---: | ---: |
@@ -304,170 +339,102 @@ with the downloads in the cache:
 | `verify parquet` (all regions) | 25 s | 5.3 GB |
 | `verify tiles` (all regions) | 192 s | 1.4 GB |
 
-The times exclude downloads; the peak memory is the maximum resident set size.
+### Examples
 
-Commands exit with 0 on success, 1 on an error, 2 on a usage error,
-and 3 when a check fails.
-
-### Checks
-
-`census-grid build parquet` refuses to write a region file
-unless its sources match one to one:
-every `GRID_ID` must be well formed, with the region's prefix,
-and unique in the GeoPackage and in the count file;
-every cell must have a count row and every count row a cell;
-every count and area in a cell row must be a whole number of 1 to 9 ASCII digits,
-and the two counts of the `TOTAL` row must be whole numbers of ASCII digits;
-and the count file's `TOTAL` row must equal the sums of its rows.
-It also refuses to build the counts file or the tiles
-from region files whose metadata names another region, release, or grid year.
-
-`census-grid verify parquet` compares each region file with its sources:
-the region, release, and grid year in its metadata;
-the row counts of the GeoParquet, the GeoPackage, and the count file;
-the count file read line by line in Python, apart from the DuckDB parser,
-for malformed lines, its row count, its sums, and its `TOTAL` row;
-the `GRID_ID` values that do not join, of which it lists up to ten on each side;
-every value of every row;
-that the required columns, which are all but the state lists and the areas,
-have a value in every row;
-that each polygon is a 1 km square, axis-aligned, at the position of its row and column,
-within 10⁻⁶ m;
-that the Census centroids match the squares' centers within 10⁻⁵ degrees;
-the `geo` metadata;
-and `gpio check spec`.
-When it checks all regions, it also requires the counts file,
-and checks its release, grid year, and list of region files,
-and that each of its rows equals the row at the same position
-in the region files, read in the order AK, AS, CONUS, GUCNMI, HIMOI, PRUSVI.
-
-`census-grid verify tiles` takes the same `--keep-empty` and `--max-zoom` options
-as `build tiles`, and computes what the archive should hold
-from those options and the GeoParquet files.
-It checks:
-
-- that the build settings in the archive's `census_grid` metadata,
-  and the zoom range in its header, equal the expected ones;
-- the tile type, the layer, and its fields;
-- that the archive's bounds equal, within 10⁻⁵ degrees,
-  the extent of the corners of every expected cell and block polygon,
-  or span all longitudes when a polygon crosses the antimeridian;
-- at zoom levels 0 to 5, that the set of `grid_id` values in the union of all tiles
-  equals the set of expected blocks, with the same integer counts and block size,
-  and that copies of a feature in adjacent tiles agree;
-  it does not check which tile holds each feature;
-- at every zoom level, in the union of the 3 by 3 tiles around one place in each region,
-  such as Portland, Oregon,
-  that each feature of the region is an expected block,
-  with the zoom level's block size, integer counts equal to the sums of its cells,
-  and alignment to a block's first row and column;
-  that every other feature has a well-formed ID with the prefix of a region in the archive;
-  and that no expected block with a cell centroid in those tiles is missing;
-- in the center tile of those 3 by 3, that the tile holds every expected block
-  whose rectangle lies wholly inside it,
-  and that each such polygon's bounding box lies within 3 tile units, of 4,096,
-  of its expected rectangle's;
-- that every tile it decodes has a layer extent of 4,096.
-
-It does not decode every tile at zoom levels 6 to 10,
-so it does not prove that every feature at those levels is present and correct
-outside the places that it checks.
-It compares bounding boxes, not polygon shapes,
-and only in the center tiles.
-
-`mise run check` runs Ruff, ty, and the unit tests,
-which need none of the Census Bureau's files.
-The unit tests, like the pipeline, need DuckDB's `spatial` extension:
-the first run with an empty DuckDB extension directory, such as on a new machine,
-downloads it;
-the query script also downloads the `httpfs` extension on its first run.
-
-Two scripts help a person look at the results.
 `mise run demo:query` serves the release directory over local HTTP
-and reports the bytes that a DuckDB query for Portland, Oregon, reads.
+and reports bytes read by the Portland query.
 `mise run demo:render` draws the cells around Portland as a PNG in the cache directory.
 `mise run dataset:card` copies the draft dataset card to the output directory.
 
-## Example queries
+## Checks
 
-With [DuckDB](https://duckdb.org/) 2.0 and its `spatial` extension,
-in the release directory.
-DuckDB reads the `geometry` column as a `GEOMETRY` with the region's CRS.
+### Source files
 
-Addresses by region:
+The Census Bureau publishes grid shapefiles, GeoPackages, and file geodatabases.
+It publishes pipe-delimited Address Count Listing Files twice yearly.
 
-```sql
-SELECT region, count(*) AS cells,
-       sum(housing_unit_addresses) AS housing_unit_addresses,
-       sum(group_quarters_addresses) AS group_quarters_addresses
-FROM 'grid_2026-11_counts.parquet'
-GROUP BY region
-ORDER BY housing_unit_addresses DESC;
-```
+The [Census Bureau's page](https://www.census.gov/geographies/grids.html)
+notes two intentional gaps along the Rio Grande (`CN_2824_2135` and `CN_2414_1820`)
+and cells extending past the 12-nautical-mile limit.
+A third interior gap, `CN_0566_4499`, lies in water off Maine.
+The page's example `CN_2934_4648` falls outside the 2026 grid.
+CONUS rows end at 2926 and columns at 4645.
 
-Cells around Portland, Oregon, over HTTP;
-the filter on the centroids lets DuckDB read only a few row groups:
+`census-grid build parquet` requires a one-to-one match between cells and count rows.
+Each source must have unique, well-formed `GRID_ID` values
+with the region's prefix.
+Every count and area in a cell row must be a whole number of 1 to 9 ASCII digits,
+and the two counts of the `TOTAL` row must be whole numbers of ASCII digits.
+Each Address Count Listing File ends with a `TOTAL` row,
+such as `TOTAL|1655459|2502||||`.
+The build checks both sums against `TOTAL` and excludes it from cell rows.
+Counts and tile builds reject region files with mismatched region, release,
+or grid year metadata.
 
-```sql
-INSTALL httpfs; LOAD httpfs;
-SELECT grid_id, housing_unit_addresses, geometry
-FROM 'https://example.com/2026-11/grid_2026-11_conus.parquet'
-WHERE centroid_lon BETWEEN -122.80 AND -122.50
-  AND centroid_lat BETWEEN 45.43 AND 45.62;
-```
+### Parquet
 
-Against a local HTTP server with range requests, on 2026-12-18,
-this query with all columns read 1,582,490 bytes of the 212,300,303-byte file,
-in 4 range GET requests after 1 HEAD request, and returned 494 cells;
-with sums of the two counts in place of the columns,
-it read 1,120,492 bytes in 5 range GET requests after 1 HEAD request.
-`scripts/query_over_http.py` repeats the measurement.
+`census-grid verify parquet` compares every value with the sources.
+It checks the region, release, grid year, and `geo` metadata
+and compares row counts across the GeoParquet, GeoPackage, and count file.
+It also checks the `GRID_ID` values that do not join, and lists up to ten on each side.
 
-One cell's polygon in longitude and latitude:
+The verifier also reads the count file line by line in Python,
+apart from the DuckDB parser,
+and checks its malformed lines, row count, sums, and `TOTAL` row.
 
-```sql
-LOAD spatial;
-SELECT grid_id, ST_Transform(geometry, 'EPSG:4326', always_xy := true) AS polygon
-FROM 'grid_2026-11_conus.parquet'
-WHERE grid_id = 'CN_0444_0772';
-```
+Only state lists and areas allow missing values.
+Each polygon must be an axis-aligned 1 km square
+at its row and column within 10⁻⁶ m.
+Census centroids must match square centers within 10⁻⁵ degrees.
+`uvx` runs [geoparquet-io](https://pypi.org/project/geoparquet-io/)'s `gpio check spec`.
 
-Blocks of 10 by 10 cells with the most housing-unit addresses:
+Verifying all regions requires the counts file.
+The verifier checks its release, grid year, region file list,
+and every row against the regional files in order.
 
-```sql
-SELECT (grid_row - 1) // 10 AS block_row, (grid_col - 1) // 10 AS block_col,
-       sum(housing_unit_addresses) AS housing_unit_addresses
-FROM 'grid_2026-11_conus.parquet'
-GROUP BY ALL
-ORDER BY housing_unit_addresses DESC
-LIMIT 10;
-```
+### Tiles
 
-A cell can lie in more than one state, and its counts are not split by state:
-`CN_1373_3476` touches Kentucky and Ohio and has 14 housing-unit addresses,
-with no way to tell how many are in each.
-So a sum over `list_contains(state_usps, 'OR')` counts addresses
-in the cells that touch Oregon, not the addresses in Oregon.
-In the November 2026 release, 47,447 cells list more than one state.
-A state's exact total needs no allocation where every cell lists that state alone;
-all 1,735,630 Alaska cells, for example, list only `AK`.
-Where cells list more than one state, these files cannot split their counts,
-so no query of them gives the exact total of those states.
+Give `census-grid verify tiles` the same `--keep-empty` and `--max-zoom`
+options as `build tiles`.
+It uses these and GeoParquet to check `census_grid` settings, header zoom range,
+tile type, layer, and fields.
+Archive bounds must match all expected cell and block corner extents
+within 10⁻⁵ degrees, spanning all longitudes for antimeridian crossings.
+Each decoded tile must have layer extent 4,096.
 
-## Notes on the source files
+**Zoom levels 0 to 5.**
+The union of tiles per level must match the expected `grid_id` set,
+block sizes, and integer counts.
+Adjacent copies must agree.
+The verifier doesn't check tile assignment.
 
-- Each Address Count Listing File ends with a `TOTAL` row,
-  such as `TOTAL|1655459|2502||||`,
-  with the sums of the two counts.
-  The pipeline keeps it out of the cell rows and checks the sums against it.
-- The grid is not a full rectangle.
-  The [Census Bureau's page](https://www.census.gov/geographies/grids.html)
-  describes two cells that are missing on purpose along the Rio Grande;
-  they are `CN_2824_2135` and `CN_2414_1820`.
-  A third interior gap, `CN_0566_4499`, lies in water off the coast of Maine.
-  Some cells extend past the 12-nautical-mile limit, as the page also describes.
-- The page's example ID `CN_2934_4648` is not in the 2026 grid,
-  whose CONUS rows end at 2926 and columns at 4645.
+**Every zoom level.**
+The verifier checks the union of 3 by 3 tiles around one place per region,
+such as Portland, Oregon.
+Each regional feature must match an expected block,
+including size, alignment to its first row and column,
+and integer counts equal to its cell sums.
+It checks that every other feature has a well-formed ID
+with the prefix of a region in the archive.
+Every expected block with a cell centroid in those tiles must appear.
+
+In each 3 by 3 sample, the center tile must contain every expected block
+whose rectangle lies wholly inside it.
+Only those blocks in the center tile get a position check.
+Their bounding boxes must match the expected rectangle bounds
+within 3 tile units out of 4,096.
+The verifier doesn't compare polygon shapes.
+
+Levels 6 to 10 are sampled, so verification can't establish
+that every feature elsewhere is present and correct.
+
+### Development
+
+`mise run check` runs Ruff, ty, and the unit tests,
+which need none of the Census Bureau's files.
+Like the pipeline, they need DuckDB's `spatial` extension;
+an empty DuckDB extension directory triggers its download on first use.
+The query script also downloads `httpfs` on first use.
 
 ## Source and license
 
