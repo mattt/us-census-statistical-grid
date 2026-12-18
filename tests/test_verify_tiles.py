@@ -47,11 +47,12 @@ def archive(tmp_path_factory):
     return con, source, path
 
 
-def _rewrite(source_path, target_path, edit: Edit) -> None:
-    """Copy an archive, letting `edit` change the decoded tiles, keyed by (z, x, y)."""
+def _rewrite(source_path, target_path, edit: Edit, **header_changes) -> None:
+    """Copy an archive, letting `edit` change the decoded tiles, keyed by (z, x, y),
+    and setting the header fields in `header_changes`."""
     with source_path.open("rb") as f:
         reader = Reader(MmapSource(f))
-        header, metadata = reader.header(), reader.metadata()
+        header, metadata = {**reader.header(), **header_changes}, reader.metadata()
         tiles = {}
         for zxy, data in all_tiles(reader.get_bytes):
             tile = Tile()
@@ -144,3 +145,14 @@ def test_corrupted_tiles_fail(archive, tmp_path, edit, message):
     _rewrite(path, corrupt, edit)
     failed = _failed(con, source, corrupt)
     assert any(message in m for m in failed), failed
+
+
+def test_changed_header_fails(archive, tmp_path):
+    con, source, path = archive
+    with path.open("rb") as f:
+        east = Reader(MmapSource(f)).header()["max_lon_e7"]
+    corrupt = tmp_path / "corrupt.pmtiles"
+    # Move the east bound 0.01 degrees; the tiles stay the same.
+    _rewrite(path, corrupt, lambda tiles: None, max_lon_e7=east + 100_000)
+    failed = _failed(con, source, corrupt)
+    assert [m.split(" ")[0] for m in failed] == ["bounds"], failed

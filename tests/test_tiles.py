@@ -1,7 +1,8 @@
 import json
+import os
 
 import pytest
-from conftest import GRID_YEAR, RELEASE, region_file
+from conftest import FIXTURES, GRID_YEAR, RELEASE, region_file
 
 from census_grid.grid import GridOrigin, block_for_cell
 from census_grid.parquet import InputError
@@ -43,15 +44,18 @@ def test_block_sums_equal_cell_sums(con, tmp_path, size):
     features = _features(con, source, size, keep_empty=True)
     assert len(features) == 16 // min(size, 4) ** 2
     assert {p["block_size"] for p, _ in features} == {size}
-    # Each block holds the sums of its own cells.
-    cells = {p["grid_id"]: p for p, _ in _features(con, source, 1, keep_empty=True)}
+    # Each block holds the sums of its own cells, as the fixture count file gives them.
+    lines = (FIXTURES / "PRUSVI_Grid_ACLF_matched.txt").read_text().splitlines()
     expected: dict[str, list[int]] = {}
-    for grid_id, p in cells.items():
+    for line in lines[1:]:
+        grid_id, housing, group_quarters, *_ = line.split("|")
+        if grid_id == "TOTAL":
+            continue
         row, col = int(grid_id[3:7]), int(grid_id[8:12])
         block = block_for_cell(row, col, size)
         sums = expected.setdefault(f"PV_{block.first_row:04d}_{block.first_col:04d}", [0, 0])
-        sums[0] += p["housing_unit_addresses"]
-        sums[1] += p["group_quarters_addresses"]
+        sums[0] += int(housing)
+        sums[1] += int(group_quarters)
     got = {
         p["grid_id"]: [p["housing_unit_addresses"], p["group_quarters_addresses"]]
         for p, _ in features
@@ -128,3 +132,21 @@ def test_replace_file_keeps_the_target_on_failure(tmp_path):
         replace_file(tmp_path / "missing", target)
     assert target.read_bytes() == b"old"
     assert sorted(p.name for p in tmp_path.iterdir()) == ["grid.pmtiles"]
+
+
+def test_replace_file_keeps_the_target_when_the_rename_fails(tmp_path, monkeypatch):
+    source = tmp_path / "work" / "new.pmtiles"
+    source.parent.mkdir()
+    source.write_bytes(b"new")
+    target = tmp_path / "out" / "grid.pmtiles"
+    target.parent.mkdir()
+    target.write_bytes(b"old")
+
+    def fail(*args):
+        raise OSError("rename failed")
+
+    monkeypatch.setattr(os, "replace", fail)
+    with pytest.raises(OSError, match="rename failed"):
+        replace_file(source, target)
+    assert target.read_bytes() == b"old"
+    assert sorted(p.name for p in target.parent.iterdir()) == ["grid.pmtiles"]

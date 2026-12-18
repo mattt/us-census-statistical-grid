@@ -42,8 +42,30 @@ def test_verify_counts_file_checks_metadata(con, tmp_path):
     build_counts_file(con, {source.region: source.path}, RELEASE, GRID_YEAR, output)
     files = {source.region: source.path}
     assert verify_counts_file(con, output, files, RELEASE, GRID_YEAR).ok
-    report = verify_counts_file(con, output, files, RELEASE, 2025)
-    assert not report.ok
+
+    # Another grid year in the counts file's metadata only.
+    counts = tmp_path / "counts-2025.parquet"
+    _rewrite_metadata(output, counts, grid_year=2025)
+    assert _failed(verify_counts_file(con, counts, files, RELEASE, GRID_YEAR)) == ["metadata"]
+
+    # Another grid year in the region file's metadata only.
+    moved = tmp_path / "region-2025" / source.path.name
+    moved.parent.mkdir()
+    _rewrite_metadata(source.path, moved, grid_year=2025)
+    files = {source.region: moved}
+    assert _failed(verify_counts_file(con, output, files, RELEASE, GRID_YEAR)) == ["input metadata"]
+
+
+def _rewrite_metadata(source_path, target_path, **changes):
+    table = pq.read_table(source_path)
+    metadata = dict(table.schema.metadata)
+    metadata[METADATA_KEY] = json.dumps({**json.loads(metadata[METADATA_KEY]), **changes}).encode()
+    pq.write_table(table.replace_schema_metadata(metadata), target_path, compression="zstd")
+
+
+def _failed(report) -> list[str]:
+    """The failed checks' messages, up to their first colon."""
+    return [message.split(":")[0] for ok, message in report.checks if not ok]
 
 
 def test_full_verification_requires_the_counts_file(tmp_path):
