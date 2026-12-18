@@ -1,31 +1,19 @@
 import json
 
 import pytest
-from conftest import FIXTURES, crs, load_cells_fixture
+from conftest import GRID_YEAR, RELEASE, region_file
 
-from census_grid.counts import load_counts
-from census_grid.grid import GridOrigin
-from census_grid.parquet import CellLayer, write_region
+from census_grid.grid import GridOrigin, block_for_cell
+from census_grid.parquet import InputError
 from census_grid.regions import REGIONS, region_for_alias
 from census_grid.release import Release
-from census_grid.tiles import RegionFile, features_sql, read_region_file, tiles_name, zoom_ranges
-
-
-def _region_file(con, tmp_path, alias, cells, counts_name) -> RegionFile:
-    region = region_for_alias(alias)
-    load_cells_fixture(con, cells)
-    counts = load_counts(con, FIXTURES / counts_name)
-    output = tmp_path / f"{alias}.parquet"
-    write_region(
-        con,
-        region,
-        Release(2026, 11),
-        CellLayer("cells", 0, crs(alias.lower())),
-        counts,
-        output,
-        sources={},
-    )
-    return read_region_file(region, output)
+from census_grid.tiles import (
+    features_sql,
+    read_region_file,
+    replace_file,
+    tiles_name,
+    zoom_ranges,
+)
 
 
 def _features(con, source, size, keep_empty=False):
@@ -50,21 +38,30 @@ def test_tiles_name():
 
 @pytest.mark.parametrize("size", [1, 2, 4, 8])
 def test_block_sums_equal_cell_sums(con, tmp_path, size):
-    source = _region_file(
-        con, tmp_path, "PRUSVI", "prusvi_cells.psv", "PRUSVI_Grid_ACLF_sample.txt"
-    )
+    source = region_file(con, tmp_path)
     assert source.origin == GridOrigin(-201620, 121880)
     features = _features(con, source, size, keep_empty=True)
     assert len(features) == 16 // min(size, 4) ** 2
-    assert sum(p["housing_unit_addresses"] for p, _ in features) == 34839
-    assert sum(p["group_quarters_addresses"] for p, _ in features) == 42
     assert {p["block_size"] for p, _ in features} == {size}
+    # Each block holds the sums of its own cells.
+    cells = {p["grid_id"]: p for p, _ in _features(con, source, 1, keep_empty=True)}
+    expected: dict[str, list[int]] = {}
+    for grid_id, p in cells.items():
+        row, col = int(grid_id[3:7]), int(grid_id[8:12])
+        block = block_for_cell(row, col, size)
+        sums = expected.setdefault(f"PV_{block.first_row:04d}_{block.first_col:04d}", [0, 0])
+        sums[0] += p["housing_unit_addresses"]
+        sums[1] += p["group_quarters_addresses"]
+    got = {
+        p["grid_id"]: [p["housing_unit_addresses"], p["group_quarters_addresses"]]
+        for p, _ in features
+    }
+    assert got == expected
+    assert [sum(v) for v in zip(*got.values(), strict=True)] == [35748, 49]
 
 
 def test_block_ids_and_shapes(con, tmp_path):
-    source = _region_file(
-        con, tmp_path, "PRUSVI", "prusvi_cells.psv", "PRUSVI_Grid_ACLF_sample.txt"
-    )
+    source = region_file(con, tmp_path)
     ((props, geometry),) = _features(con, source, 4)
     # The 4 by 4 block of rows 33-36, columns 221-224 is named for its northwest cell.
     assert props["grid_id"] == "PV_0033_0221"
@@ -82,20 +79,17 @@ def test_block_ids_and_shapes(con, tmp_path):
 
 
 def test_empty_cells_are_omitted_unless_kept(con, tmp_path):
-    source = _region_file(
-        con, tmp_path, "PRUSVI", "prusvi_cells.psv", "PRUSVI_Grid_ACLF_sample.txt"
-    )
+    source = region_file(con, tmp_path)
     kept = {p["grid_id"] for p, _ in _features(con, source, 1, keep_empty=True)}
     omitted = {p["grid_id"] for p, _ in _features(con, source, 1)}
-    # PV_0033_0221 has no addresses; PV_0036_0224 has no count row.
-    assert kept - omitted == {"PV_0033_0221", "PV_0036_0224"}
+    # PV_0033_0221 has no addresses.
+    assert kept - omitted == {"PV_0033_0221"}
 
 
 def test_block_across_the_antimeridian(con, tmp_path):
-    source = _region_file(
-        con, tmp_path, "AK", "ak_antimeridian_cells.psv", "AK_Grid_ACLF_antimeridian.txt"
-    )
+    source = region_file(con, tmp_path, "AK")
     cells = _features(con, source, 1, keep_empty=True)
+    assert len(cells) == 2
     for _, geometry in cells:
         lons = [p[0] for p in geometry["coordinates"][0]]
         assert max(lons) - min(lons) < 1
@@ -105,3 +99,32 @@ def test_block_across_the_antimeridian(con, tmp_path):
     # The block's corners stay within a short span, past 180 degrees east.
     assert max(lons) > 180
     assert max(lons) - min(lons) < 10
+
+
+def test_read_region_file_checks_metadata(con, tmp_path):
+    source = region_file(con, tmp_path)
+    with pytest.raises(InputError, match="release"):
+        read_region_file(source.region, source.path, Release(2026, 12), GRID_YEAR)
+    with pytest.raises(InputError, match="HIMOI"):
+        read_region_file(region_for_alias("HIMOI"), source.path, RELEASE, GRID_YEAR)
+
+
+def test_replace_file(tmp_path):
+    source = tmp_path / "work" / "new.pmtiles"
+    source.parent.mkdir()
+    source.write_bytes(b"new")
+    target = tmp_path / "out" / "grid.pmtiles"
+    target.parent.mkdir()
+    target.write_bytes(b"old")
+    replace_file(source, target)
+    assert target.read_bytes() == b"new"
+    assert sorted(p.name for p in target.parent.iterdir()) == ["grid.pmtiles"]
+
+
+def test_replace_file_keeps_the_target_on_failure(tmp_path):
+    target = tmp_path / "grid.pmtiles"
+    target.write_bytes(b"old")
+    with pytest.raises(FileNotFoundError):
+        replace_file(tmp_path / "missing", target)
+    assert target.read_bytes() == b"old"
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["grid.pmtiles"]

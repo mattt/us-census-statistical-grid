@@ -10,6 +10,9 @@ of the U.S. Census Bureau Statistical Grid.
   (`PV_0036_0224` is left out),
   and the first row of the full file, `PV_0018_0109`, which has no cell here.
   The `TOTAL` row holds the sums of these rows, not of the full file.
+- `PRUSVI_Grid_ACLF_matched.txt`: the count rows of all 16 cells,
+  which match the cells one to one,
+  and a `TOTAL` row with their sums.
 - `ak_antimeridian_cells.psv` and `AK_Grid_ACLF_antimeridian.txt`:
   two Alaska cells on either side of the antimeridian,
   in the same block of 512 by 512 cells.

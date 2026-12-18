@@ -12,7 +12,7 @@ from pathlib import Path
 import duckdb
 
 from census_grid.db import one, quote
-from census_grid.grid import GRID_ID_SQL_PATTERN
+from census_grid.grid import grid_id_valid_sql
 
 CENSUS_COLUMNS = (
     "GRID_ID",
@@ -24,19 +24,11 @@ CENSUS_COLUMNS = (
     "AREAWATER",
 )
 
-COLUMN_NAMES = {
-    "GRID_ID": "grid_id",
-    "TOTAL_HOUSING": "housing_unit_addresses",
-    "TOTAL_GROUP_QUARTERS": "group_quarters_addresses",
-    "STATEUSPS_LIST": "state_usps",
-    "STATEFP_LIST": "state_fips",
-    "AREALAND": "land_area_m2",
-    "AREAWATER": "water_area_m2",
-}
-"""How the Census Bureau's column names map to the output column names."""
-
 TOTAL_ROW_ID = "TOTAL"
 STATE_SEPARATOR = "-"
+NUMBER_SQL_PATTERN = r"^[0-9]{1,9}$"
+"""A count or an area: decimal digits only, with no sign, point, or exponent,
+and few enough to fit a 32-bit integer."""
 
 
 class CountFileError(ValueError):
@@ -70,7 +62,9 @@ def load_counts(con: duckdb.DuckDBPyConnection, path: Path, table: str = "counts
     the two counts and the two areas as integers,
     and the two state lists as lists of strings.
     The `TOTAL` row is returned apart from the cell rows.
-    Raises `CountFileError` if the header, an ID, or a number is malformed.
+    Raises `CountFileError` if the header, an ID, or a number is malformed:
+    an ID must be present, in the form `PP_RRRR_CCCC`, with a row and a column of at least 1,
+    and a count or an area must be decimal digits only.
     """
     with path.open(encoding="ascii", newline="") as f:
         header = f.readline().rstrip("\r\n").split("|")
@@ -95,22 +89,20 @@ def load_counts(con: duckdb.DuckDBPyConnection, path: Path, table: str = "counts
         raise CountFileError(f"{path.name}: {len(trailers)} {TOTAL_ROW_ID} rows")
     trailer = None
     if trailers:
-        try:
-            trailer = CountTotals(int(trailers[0][0]), int(trailers[0][1]))
-        except (TypeError, ValueError) as error:
-            raise CountFileError(
-                f"{path.name}: malformed {TOTAL_ROW_ID} row {trailers[0]}"
-            ) from error
+        values = trailers[0]
+        if not all(isinstance(v, str) and v.isascii() and v.isdigit() for v in values):
+            raise CountFileError(f"{path.name}: malformed {TOTAL_ROW_ID} row {values}")
+        trailer = CountTotals(int(values[0]), int(values[1]))
 
+    numbers = " OR ".join(
+        f"NOT regexp_full_match(coalesce({c}, ''), '{NUMBER_SQL_PATTERN}')"
+        for c in ("TOTAL_HOUSING", "TOTAL_GROUP_QUARTERS", "AREALAND", "AREAWATER")
+    )
     bad = con.execute(
         f"""
         SELECT * FROM {raw}
-        WHERE GRID_ID <> '{TOTAL_ROW_ID}' AND (
-            NOT regexp_full_match(coalesce(GRID_ID, ''), '{GRID_ID_SQL_PATTERN}')
-            OR TRY_CAST(TOTAL_HOUSING AS INTEGER) IS NULL
-            OR TRY_CAST(TOTAL_GROUP_QUARTERS AS INTEGER) IS NULL
-            OR TRY_CAST(AREALAND AS INTEGER) IS NULL
-            OR TRY_CAST(AREAWATER AS INTEGER) IS NULL)
+        WHERE GRID_ID IS DISTINCT FROM '{TOTAL_ROW_ID}'
+          AND (NOT {grid_id_valid_sql("GRID_ID")} OR {numbers})
         LIMIT 5
         """
     ).fetchall()
@@ -131,7 +123,7 @@ def load_counts(con: duckdb.DuckDBPyConnection, path: Path, table: str = "counts
             AREALAND::INTEGER AS land_area_m2,
             AREAWATER::INTEGER AS water_area_m2
         FROM {raw}
-        WHERE GRID_ID <> '{TOTAL_ROW_ID}'
+        WHERE GRID_ID IS DISTINCT FROM '{TOTAL_ROW_ID}'
         """
     )
     con.execute(f"DROP TABLE {raw}")

@@ -7,8 +7,11 @@ import duckdb
 import pytest
 
 from census_grid.db import connect, quote
+from census_grid.release import Release
 
 FIXTURES = Path(__file__).parent / "fixtures"
+RELEASE = Release(2026, 11)
+GRID_YEAR = 2026
 
 
 @pytest.fixture
@@ -29,3 +32,35 @@ def load_cells_fixture(con: duckdb.DuckDBPyConnection, name: str, table: str = "
 
 def crs(name: str) -> dict:
     return json.loads((FIXTURES / f"{name}_crs.json").read_text())
+
+
+def region_file(con: duckdb.DuckDBPyConnection, tmp_path: Path, alias: str = "PRUSVI"):
+    """Write a GeoParquet file from fixtures that match one to one,
+    and return it as a `RegionFile` for release 2026-11."""
+    from census_grid.counts import load_counts
+    from census_grid.parquet import CellLayer, write_region
+    from census_grid.regions import region_for_alias
+    from census_grid.tiles import read_region_file
+
+    names = {
+        "PRUSVI": ("prusvi_cells.psv", "PRUSVI_Grid_ACLF_matched.txt"),
+        "AK": ("ak_antimeridian_cells.psv", "AK_Grid_ACLF_antimeridian.txt"),
+    }
+    cells_name, counts_name = names[alias]
+    region = region_for_alias(alias)
+    load_cells_fixture(con, cells_name)
+    counts = load_counts(con, FIXTURES / counts_name)
+    output = tmp_path / f"{alias.lower()}.parquet"
+    write_region(
+        con,
+        region,
+        RELEASE,
+        GRID_YEAR,
+        CellLayer("cells", 0, crs(alias.lower())),
+        counts,
+        output,
+        sources={},
+    )
+    con.execute("DROP TABLE cells")
+    con.execute("DROP TABLE counts")
+    return read_region_file(region, output, RELEASE, GRID_YEAR)

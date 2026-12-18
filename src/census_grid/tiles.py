@@ -13,7 +13,9 @@ and it never extends past the grid's cells.
 
 from __future__ import annotations
 
+import dataclasses
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -25,14 +27,20 @@ import duckdb
 import pyarrow.parquet as pq
 
 from census_grid.db import quote
-from census_grid.grid import CELL_SIZE_M, GridOrigin, block_size_for_zoom
-from census_grid.parquet import METADATA_KEY
+from census_grid.grid import (
+    CELL_SIZE_M,
+    CELL_ZOOM,
+    MAX_ZOOM,
+    MIN_ZOOM,
+    GridOrigin,
+    block_first_sql,
+    block_index_sql,
+    block_size_for_zoom,
+)
+from census_grid.parquet import check_region_metadata, read_metadata
 from census_grid.regions import REGIONS, Region
 from census_grid.release import Release
 
-MIN_ZOOM = 0
-CELL_ZOOM = 9
-MAX_ZOOM = 10
 LAYER = "grid"
 TILES_METADATA_KEY = "census_grid"
 """The key of this pipeline's own entry in the PMTiles JSON metadata."""
@@ -75,12 +83,33 @@ class RegionFile:
     """The region's CRS as PROJJSON text."""
 
 
-def read_region_file(region: Region, path: Path) -> RegionFile:
-    metadata = pq.read_schema(path).metadata or {}
-    ours = json.loads(metadata[METADATA_KEY])
-    geo = json.loads(metadata[b"geo"])
+def read_region_file(region: Region, path: Path, release: Release, grid_year: int) -> RegionFile:
+    """Read a region file's grid origin and CRS.
+
+    Raises `InputError` unless the file holds `region`, `release`, and `grid_year`.
+    """
+    check_region_metadata(path, region, release, grid_year)
+    ours = read_metadata(path)
+    geo = json.loads((pq.read_schema(path).metadata or {})[b"geo"])
     crs = json.dumps(geo["columns"]["geometry"]["crs"])
     return RegionFile(region, path, GridOrigin(*ours["grid_origin"]), crs)
+
+
+@dataclass(frozen=True)
+class TileSettings:
+    """The settings of a tile build, as recorded in the archive's metadata."""
+
+    release: str
+    grid_year: int
+    regions: list[str]
+    keep_empty: bool = False
+    max_zoom: int = MAX_ZOOM
+    min_zoom: int = MIN_ZOOM
+    cell_zoom: int = CELL_ZOOM
+    layer: str = LAYER
+
+    def to_json(self) -> dict[str, object]:
+        return dataclasses.asdict(self)
 
 
 def zoom_ranges(min_zoom: int, cell_zoom: int, max_zoom: int) -> list[tuple[int, int, int]]:
@@ -117,8 +146,8 @@ def features_sql(
     return f"""
         WITH blocks AS (
             SELECT
-                (grid_row - 1) // {size} AS block_row,
-                (grid_col - 1) // {size} AS block_col,
+                {block_index_sql("grid_row", size)} AS block_row,
+                {block_index_sql("grid_col", size)} AS block_col,
                 {source.origin.x} + (min(grid_col) - 1) * {CELL_SIZE_M} AS x0,
                 {source.origin.x} + max(grid_col) * {CELL_SIZE_M} AS x1,
                 {source.origin.y} - max(grid_row) * {CELL_SIZE_M} AS y0,
@@ -153,7 +182,8 @@ def features_sql(
             struct_pack(minzoom := {first_zoom}, maxzoom := {last_zoom}) AS tippecanoe,
             struct_pack(
                 grid_id := printf('%s_%04d_%04d', {prefix},
-                                  block_row * {size} + 1, block_col * {size} + 1),
+                                  {block_first_sql("block_row", size)},
+                                  {block_first_sql("block_col", size)}),
                 block_size := {size},
                 housing_unit_addresses := housing_unit_addresses,
                 group_quarters_addresses := group_quarters_addresses
@@ -165,6 +195,23 @@ def features_sql(
                 ',') || ']]}}')::JSON AS geometry
         FROM unwrapped
     """
+
+
+def replace_file(source: Path, target: Path) -> None:
+    """Copy `source` to a temporary file beside `target`, then rename it to `target`.
+
+    The rename is atomic, also when `source` is on another volume,
+    so `target` is either the old file or the complete new one."""
+    with tempfile.NamedTemporaryFile(
+        dir=target.parent, prefix=f".{target.name}.", suffix=".tmp", delete=False
+    ) as staged:
+        staged_path = Path(staged.name)
+    try:
+        shutil.copyfile(source, staged_path)
+        os.replace(staged_path, target)
+    except BaseException:
+        staged_path.unlink(missing_ok=True)
+        raise
 
 
 def _add_metadata(archive: Path, settings: dict[str, object]) -> None:
@@ -203,6 +250,7 @@ def build_tiles(
     con: duckdb.DuckDBPyConnection,
     sources: list[RegionFile],
     release: Release,
+    grid_year: int,
     output: Path,
     work_dir: Path,
     *,
@@ -212,7 +260,10 @@ def build_tiles(
     max_zoom: int = MAX_ZOOM,
 ) -> TilesBuild:
     """Write the features to line-delimited GeoJSON in `work_dir`,
-    run tippecanoe on it, and remove the intermediate files."""
+    run tippecanoe on it, and remove the intermediate files.
+
+    The archive is staged beside `output` and replaces it in one step,
+    so that a failure never leaves a partial archive at `output`."""
     for tool in ("tippecanoe", "pmtiles"):
         if shutil.which(tool) is None:
             raise FileNotFoundError(f"{tool} is not installed; see the Brewfile")
@@ -264,18 +315,16 @@ def build_tiles(
         # Run in the temporary directory, so that the command line that
         # tippecanoe records in the metadata has no machine-specific paths.
         subprocess.run(command, check=True, cwd=tmp)
-        _add_metadata(
-            partial,
-            {
-                "release": release.label,
-                "regions": [s.region.alias for s in sources],
-                "layer": LAYER,
-                "min_zoom": min_zoom,
-                "cell_zoom": cell_zoom,
-                "max_zoom": max_zoom,
-                "keep_empty": keep_empty,
-            },
+        settings = TileSettings(
+            release=release.label,
+            grid_year=grid_year,
+            regions=[s.region.alias for s in sources],
+            keep_empty=keep_empty,
+            max_zoom=max_zoom,
+            min_zoom=min_zoom,
+            cell_zoom=cell_zoom,
         )
+        _add_metadata(partial, settings.to_json())
         geojson.unlink()
-        shutil.move(partial, output)
+        replace_file(partial, output)
     return TilesBuild(output, features, geojson_bytes)

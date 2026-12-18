@@ -4,9 +4,12 @@ from census_grid.grid import (
     Block,
     GridId,
     GridOrigin,
+    block_first_sql,
     block_for_cell,
+    block_index_sql,
     block_size_for_zoom,
     format_grid_id,
+    grid_id_valid_sql,
     parse_grid_id,
 )
 from census_grid.regions import region_for_alias, region_for_prefix
@@ -117,3 +120,32 @@ def test_grid_origin():
     assert origin == GridOrigin(-201620, 121880)
     assert origin.cell_bounds(33, 221) == (18380, 88880, 19380, 89880)
     assert origin.cell_bounds(33, 221, size=4) == (18380, 85880, 22380, 89880)
+
+
+@pytest.mark.parametrize("size", [1, 2, 4, 512])
+def test_block_sql_matches_block_for_cell(con, size):
+    values = [1, 2, 3, 4, 5, 511, 512, 513, 1024, 1025]
+    rows = con.execute(
+        f"""
+        SELECT v, {block_first_sql(block_index_sql("v", size), size)}
+        FROM unnest({values}) AS t(v)
+        """
+    ).fetchall()
+    assert rows == [(v, block_for_cell(v, v, size).first_row) for v in values]
+
+
+@pytest.mark.parametrize(
+    ("value", "valid"),
+    [
+        ("PV_0033_0221", True),
+        ("PV_0000_0221", False),
+        ("PV_0033_0000", False),
+        ("PV_033_0221", False),
+        ("pv_0033_0221", False),
+        ("", False),
+        (None, False),
+    ],
+)
+def test_grid_id_valid_sql(con, value, valid):
+    result = con.execute(f"SELECT {grid_id_valid_sql('v')} FROM (SELECT ?::VARCHAR AS v)", [value])
+    assert result.fetchone()[0] is valid

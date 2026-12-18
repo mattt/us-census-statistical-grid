@@ -16,7 +16,7 @@ import pyarrow.parquet as pq
 from census_grid import __version__
 from census_grid.counts import CountFile, load_counts
 from census_grid.db import one, quote
-from census_grid.grid import CELL_SIZE_M, GridOrigin, parse_grid_id
+from census_grid.grid import CELL_SIZE_M, GridOrigin, grid_id_valid_sql, parse_grid_id
 from census_grid.regions import REGIONS, Region
 from census_grid.release import Release
 
@@ -101,6 +101,8 @@ def load_cells(con: duckdb.DuckDBPyConnection, gpkg: Path, table: str = "cells")
         raise ValueError(f"{gpkg.name}: expected one layer with one geometry column")
     layer = layers[0]
     geometry_field = layer["geometry_fields"][0]
+    # The GeoPackage stores the CRS as WKT; GDAL, inside DuckDB's spatial extension,
+    # converts it to PROJJSON. The GeoParquet files keep that conversion unchanged.
     projjson = json.loads(geometry_field["crs"]["projjson"])
     names = {field["name"] for field in layer["fields"]}
     missing = {"GRID_ID", "CENTLAT", "CENTLON"} - names
@@ -268,7 +270,6 @@ class RegionBuild:
     rows: int
     gpkg_rows: int
     counts: CountFile
-    join: JoinReport
     seconds: float
 
 
@@ -276,6 +277,7 @@ def build_region(
     con: duckdb.DuckDBPyConnection,
     region: Region,
     release: Release,
+    grid_year: int,
     gpkg: Path,
     count_file: Path,
     output: Path,
@@ -289,37 +291,83 @@ def build_region(
     _log(f"{region.alias}: reading {count_file.name}")
     counts = load_counts(con, count_file)
     _log(f"{region.alias}: writing {output.name}")
-    rows, join = write_region(con, region, release, cells, counts, output, sources, row_group_size)
+    rows = write_region(
+        con, region, release, grid_year, cells, counts, output, sources, row_group_size
+    )
     con.execute(f"DROP TABLE {cells.table}")
     con.execute(f"DROP TABLE {counts.table}")
-    return RegionBuild(output, rows, cells.rows, counts, join, time.monotonic() - start)
+    return RegionBuild(output, rows, cells.rows, counts, time.monotonic() - start)
+
+
+class InputError(ValueError):
+    """The source files of a region do not fit together."""
+
+
+def check_inputs(
+    con: duckdb.DuckDBPyConnection, region: Region, cells: CellLayer, counts: CountFile
+) -> None:
+    """Raise `InputError` unless the cells and the counts match one to one.
+
+    Every cell must have a well-formed, unique `GRID_ID` with the region's prefix,
+    every `GRID_ID` must appear on both sides,
+    and the count file's `TOTAL` row must equal the sums of its cell rows.
+    """
+    bad = [
+        r[0]
+        for r in con.execute(
+            f"""
+            SELECT grid_id FROM {cells.table}
+            WHERE NOT {grid_id_valid_sql("grid_id")}
+               OR substr(grid_id, 1, 2) <> {quote(region.prefix)}
+            ORDER BY 1 LIMIT 5
+            """
+        ).fetchall()
+    ]
+    if bad:
+        raise InputError(
+            f"{region.alias}: cells with a malformed GRID_ID or a prefix other than "
+            f"{region.prefix}, such as {bad}"
+        )
+    rows, distinct = one(con, f"SELECT count(*), count(DISTINCT grid_id) FROM {cells.table}")
+    if rows != distinct:
+        raise InputError(f"{region.alias}: {rows - distinct} duplicate GRID_ID values in the cells")
+    join = join_report(con, cells.table, counts.table)
+    problems = [
+        f"{len(ids):,} {label}, such as {', '.join(ids[:5])}"
+        for label, ids in (
+            ("cells without a count row", join.cells_without_counts),
+            ("count rows without a cell", join.counts_without_cells),
+        )
+        if ids
+    ]
+    if problems:
+        raise InputError(f"{region.alias}: the GRID_ID values do not join: {'; '.join(problems)}")
+    if counts.trailer is None:
+        raise InputError(f"{region.alias}: the count file has no TOTAL row")
+    if counts.trailer != counts.totals:
+        raise InputError(
+            f"{region.alias}: the count file's TOTAL row {counts.trailer} "
+            f"differs from the sums of its rows {counts.totals}"
+        )
 
 
 def write_region(
     con: duckdb.DuckDBPyConnection,
     region: Region,
     release: Release,
+    grid_year: int,
     cells: CellLayer,
     counts: CountFile,
     output: Path,
     sources: dict[str, str],
     row_group_size: int = ROW_GROUP_SIZE,
-) -> tuple[int, JoinReport]:
+) -> int:
     """Join loaded cells and counts, and write them as GeoParquet.
 
-    Returns the row count and the report of IDs that do not join.
+    Raises `InputError`, before it writes anything, unless the inputs match one to one;
+    see `check_inputs`. Returns the row count.
     """
-    join = join_report(con, cells.table, counts.table)
-    for label, ids in (
-        ("cells without counts", join.cells_without_counts),
-        ("count rows without cells", join.counts_without_cells),
-    ):
-        if ids:
-            _log(f"{region.alias}: warning: {len(ids)} {label}, such as {ids[:5]}")
-
-    prefixes = con.execute(f"SELECT DISTINCT substr(grid_id, 1, 2) FROM {cells.table}").fetchall()
-    if [p[0] for p in prefixes] != [region.prefix]:
-        raise ValueError(f"{region.alias}: unexpected GRID_ID prefixes {prefixes}")
+    check_inputs(con, region, cells, counts)
 
     origin = grid_origin(con, cells.table)
     extent = one(
@@ -333,6 +381,7 @@ def write_region(
             {
                 "generator": f"census-grid {__version__}",
                 "release": release.label,
+                "grid_year": grid_year,
                 "region": region.alias,
                 "grid_id_prefix": region.prefix,
                 "cell_size_m": CELL_SIZE_M,
@@ -344,21 +393,43 @@ def write_region(
     schema = REGION_SCHEMA.with_metadata(metadata)
     output.parent.mkdir(parents=True, exist_ok=True)
     result = con.sql(joined_cells_sql(cells.table, counts.table, region))
-    rows = write_batches(result.to_arrow_reader(row_group_size), output, schema, row_group_size)
-    return rows, join
+    return write_batches(result.to_arrow_reader(row_group_size), output, schema, row_group_size)
+
+
+def read_metadata(path: Path) -> dict[str, Any]:
+    """Return this pipeline's metadata from a Parquet file it wrote."""
+    metadata = pq.read_schema(path).metadata or {}
+    if METADATA_KEY not in metadata:
+        raise InputError(f"{path.name}: not written by census-grid; no {METADATA_KEY!r} metadata")
+    return json.loads(metadata[METADATA_KEY])
+
+
+def check_region_metadata(path: Path, region: Region, release: Release, grid_year: int) -> None:
+    """Raise `InputError` unless a region file holds the expected region,
+    release, and grid year."""
+    ours = read_metadata(path)
+    expected = {"region": region.alias, "release": release.label, "grid_year": grid_year}
+    found = {key: ours.get(key) for key in expected}
+    if found != expected:
+        raise InputError(f"{path.name}: expected {expected}, found {found}")
 
 
 def build_counts_file(
     con: duckdb.DuckDBPyConnection,
-    region_files: list[Path],
+    region_files: dict[Region, Path],
+    release: Release,
+    grid_year: int,
     output: Path,
     row_group_size: int = ROW_GROUP_SIZE,
 ) -> int:
     """Write the counts of all regions, without geometry, to one Parquet file.
 
-    Rows keep the order of `region_files` and, within each file, its Hilbert order.
+    Each input must hold its region, `release`, and `grid_year`.
+    Rows follow the order of `REGIONS` and, within each region, its file's Hilbert order.
     """
-    files = "[" + ", ".join(quote(p) for p in region_files) + "]"
+    for region, path in region_files.items():
+        check_region_metadata(path, region, release, grid_year)
+    files = "[" + ", ".join(quote(p) for p in region_files.values()) + "]"
     order = (
         "CASE region "
         + " ".join(f"WHEN {quote(r.alias)} THEN {i}" for i, r in enumerate(REGIONS))
@@ -376,7 +447,9 @@ def build_counts_file(
         METADATA_KEY: json.dumps(
             {
                 "generator": f"census-grid {__version__}",
-                "regions": [p.name for p in region_files],
+                "release": release.label,
+                "grid_year": grid_year,
+                "regions": [p.name for p in region_files.values()],
             }
         ).encode()
     }

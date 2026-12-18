@@ -17,8 +17,32 @@ from census_grid.regions import Region, region_for_prefix
 CELL_SIZE_M = 1000
 """The edge length of one grid cell, in meters of the region's projection."""
 
+MIN_ZOOM = 0
+CELL_ZOOM = 9
+"""The first tile zoom level that shows single cells."""
+MAX_ZOOM = 10
+
 GRID_ID_PATTERN = re.compile(r"^([A-Z]{2})_(\d{4})_(\d{4})$")
 GRID_ID_SQL_PATTERN = r"^[A-Z]{2}_[0-9]{4}_[0-9]{4}$"
+
+
+def grid_id_valid_sql(expr: str) -> str:
+    """A SQL condition that is true when `expr` is a well-formed `GRID_ID`
+    with a row and a column of at least 1, and false when it is null."""
+    return (
+        f"coalesce(regexp_full_match({expr}, '{GRID_ID_SQL_PATTERN}')"
+        f" AND substr({expr}, 4, 4) <> '0000' AND substr({expr}, 9, 4) <> '0000', false)"
+    )
+
+
+def block_index_sql(expr: str, size: int) -> str:
+    """SQL for the block index of a row or column number, as `block_for_cell` computes it."""
+    return f"(({expr} - 1) // {size})"
+
+
+def block_first_sql(expr: str, size: int) -> str:
+    """SQL for the first row or column of a block index, as `Block.first_row` computes it."""
+    return f"({expr} * {size} + 1)"
 
 
 @dataclass(frozen=True, order=True)

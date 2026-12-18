@@ -9,6 +9,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from census_grid import __version__
+from census_grid.grid import CELL_ZOOM, MAX_ZOOM
 from census_grid.regions import REGIONS, Region, region_for_alias
 from census_grid.release import DEFAULT_RELEASE, Release, parse_release
 from census_grid.sources import CACHE_DIR_ENV, default_cache_dir
@@ -95,14 +96,7 @@ def build_parser() -> argparse.ArgumentParser:
         "tiles", help="build one PMTiles archive from the regions' GeoParquet files"
     )
     _common(build_tiles)
-    build_tiles.add_argument(
-        "--keep-empty",
-        action="store_true",
-        help="keep cells and blocks that have no addresses of either kind",
-    )
-    build_tiles.add_argument(
-        "--max-zoom", type=int, default=None, help="maximum zoom level (default: 10)"
-    )
+    _tile_options(build_tiles)
 
     verify = commands.add_parser("verify", help="check built outputs against the sources")
     verify_commands = verify.add_subparsers(dest="target", metavar="TARGET", required=True)
@@ -119,12 +113,30 @@ def build_parser() -> argparse.ArgumentParser:
         "tiles", help="check the PMTiles archive against the GeoParquet files"
     )
     _common(verify_tiles)
+    _tile_options(verify_tiles, note="as given to `build tiles`")
     return parser
+
+
+def _tile_options(parser: argparse.ArgumentParser, note: str = "") -> None:
+    suffix = f", {note}" if note else ""
+    parser.add_argument(
+        "--keep-empty",
+        action="store_true",
+        help=f"keep cells and blocks that have no addresses of either kind{suffix}",
+    )
+    parser.add_argument(
+        "--max-zoom",
+        type=int,
+        default=MAX_ZOOM,
+        help=f"maximum zoom level, from {CELL_ZOOM} (default: {MAX_ZOOM}){suffix}",
+    )
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+    if getattr(args, "max_zoom", MAX_ZOOM) < CELL_ZOOM:
+        parser.error(f"--max-zoom must be at least {CELL_ZOOM}, the first zoom level of cells")
 
     from census_grid import pipeline
 
@@ -159,7 +171,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                 ok = pipeline.verify_parquet(settings, regions, validator=not args.skip_validator)
                 return EXIT_OK if ok else EXIT_CHECK_FAILED
             case ("verify", "tiles"):
-                ok = pipeline.verify_tiles(settings, regions)
+                ok = pipeline.verify_tiles(
+                    settings, regions, keep_empty=args.keep_empty, max_zoom=args.max_zoom
+                )
                 return EXIT_OK if ok else EXIT_CHECK_FAILED
             case _:
                 parser.error("unknown command")

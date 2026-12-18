@@ -51,12 +51,19 @@ def test_file_without_trailer(con, tmp_path):
         "PV_0033_022|1|0|PR|72|0|0",  # short ID
         "PV_0033_0221|x|0|PR|72|0|0",  # not a number
         "PV_0033_0221||0|PR|72|0|0",  # missing count
+        "|0|0|PR|72|0|0",  # empty ID
+        "PV_0033_0221|-5|0|PR|72|0|0",  # negative count
+        "PV_0033_0221|1.6|0|PR|72|0|0",  # decimal count
+        "PV_0033_0221|1|0|PR|72|-1|0",  # negative area
+        "PV_0000_0221|1|0|PR|72|0|0",  # rows start at 1
+        "PV_0033_0000|1|0|PR|72|0|0",  # columns start at 1
     ],
 )
 def test_rejects_malformed_rows(con, tmp_path, bad_row):
     header = SAMPLE.read_text().splitlines()[0]
     path = tmp_path / "bad.txt"
-    path.write_text(f"{header}\n{bad_row}\n")
+    # A valid row and a TOTAL row, so that only the bad row can fail.
+    path.write_text(f"{header}\nPV_0033_0222|2|0|PR|72|0|0\n{bad_row}\nTOTAL|3|0||||\n")
     with pytest.raises(CountFileError):
         load_counts(con, path)
 
@@ -73,4 +80,13 @@ def test_rejects_duplicate_ids(con, tmp_path):
     path = tmp_path / "dup.txt"
     path.write_text("\n".join([lines[0], lines[1], lines[1]]) + "\n")
     with pytest.raises(CountFileError, match="duplicate"):
+        load_counts(con, path)
+
+
+@pytest.mark.parametrize("trailer", ["TOTAL|-1|0||||", "TOTAL|1.0|0||||", "TOTAL||0||||"])
+def test_rejects_malformed_trailer(con, tmp_path, trailer):
+    header = SAMPLE.read_text().splitlines()[0]
+    path = tmp_path / "bad.txt"
+    path.write_text(f"{header}\nPV_0033_0222|1|0|PR|72|0|0\n{trailer}\n")
+    with pytest.raises(CountFileError):
         load_counts(con, path)

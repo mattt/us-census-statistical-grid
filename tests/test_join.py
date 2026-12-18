@@ -1,19 +1,23 @@
 import json
+from itertools import pairwise
 
 import pyarrow.parquet as pq
-from conftest import FIXTURES, crs, load_cells_fixture
+import pytest
+from conftest import FIXTURES, GRID_YEAR, RELEASE, crs, load_cells_fixture
 
 from census_grid.counts import load_counts
 from census_grid.parquet import (
     METADATA_KEY,
     REGION_SCHEMA,
     CellLayer,
+    InputError,
+    build_counts_file,
+    check_inputs,
     join_report,
     joined_cells_sql,
     write_region,
 )
 from census_grid.regions import region_for_alias
-from census_grid.release import Release
 
 PRUSVI = region_for_alias("PRUSVI")
 
@@ -49,14 +53,19 @@ def test_joined_rows(con):
     assert by_id["PV_0036_0224"]["housing_unit_addresses"] is None
 
 
-def test_write_region(con, tmp_path):
+def _write(con, tmp_path, counts_name="PRUSVI_Grid_ACLF_matched.txt", **kwargs):
     load_cells_fixture(con, "prusvi_cells.psv")
-    counts = load_counts(con, FIXTURES / "PRUSVI_Grid_ACLF_sample.txt")
+    counts = load_counts(con, FIXTURES / counts_name)
     cells = CellLayer("cells", 16, crs("prusvi"))
     output = tmp_path / "region.parquet"
-    rows, _ = write_region(
-        con, PRUSVI, Release(2026, 11), cells, counts, output, sources={}, row_group_size=5
+    rows = write_region(
+        con, PRUSVI, RELEASE, GRID_YEAR, cells, counts, output, sources={}, **kwargs
     )
+    return rows, output
+
+
+def test_write_region(con, tmp_path):
+    rows, output = _write(con, tmp_path, row_group_size=5)
     assert rows == 16
     file = pq.ParquetFile(output)
     metadata = file.metadata
@@ -70,8 +79,86 @@ def test_write_region(con, tmp_path):
     assert column["covering"]["bbox"]["xmin"] == ["bbox", "xmin"]
     ours = json.loads(file.schema_arrow.metadata[METADATA_KEY])
     assert ours["grid_origin"] == [-201620, 121880]
-    assert ours["release"] == "2026-11"
+    assert (ours["region"], ours["release"], ours["grid_year"]) == ("PRUSVI", "2026-11", 2026)
     table = file.read()
     assert table.schema.remove_metadata() == REGION_SCHEMA
-    # Hilbert order keeps the 16 cells, in some order.
-    assert len(set(table["grid_id"].to_pylist())) == 16
+    # The rows follow the Hilbert curve over the cells' centers.
+    assert table["grid_id"].to_pylist() == HILBERT_ORDER
+    cells = list(zip(table["grid_row"].to_pylist(), table["grid_col"].to_pylist(), strict=True))
+    steps = [abs(r1 - r2) + abs(c1 - c2) for (r1, c1), (r2, c2) in pairwise(cells)]
+    assert steps == [1] * 15
+
+
+# The order of the 16 cells along the Hilbert curve; each cell is next to the one before.
+HILBERT_ORDER = [
+    "PV_0036_0221",
+    "PV_0036_0222",
+    "PV_0035_0222",
+    "PV_0035_0221",
+    "PV_0034_0221",
+    "PV_0033_0221",
+    "PV_0033_0222",
+    "PV_0034_0222",
+    "PV_0034_0223",
+    "PV_0033_0223",
+    "PV_0033_0224",
+    "PV_0034_0224",
+    "PV_0035_0224",
+    "PV_0035_0223",
+    "PV_0036_0223",
+    "PV_0036_0224",
+]
+
+
+def _counts_file(tmp_path, edit):
+    lines = (FIXTURES / "PRUSVI_Grid_ACLF_matched.txt").read_text().splitlines()
+    path = tmp_path / "counts.txt"
+    path.write_text("\n".join(edit(lines)) + "\n")
+    return path
+
+
+@pytest.mark.parametrize(
+    ("edit", "message"),
+    [
+        (lambda lines: lines[:-1], "no TOTAL row"),
+        (lambda lines: [*lines[:-1], "TOTAL|35748|50||||"], "differs from the sums"),
+        (lambda lines: [lines[0], *lines[2:]], "cells without a count row"),
+        (
+            lambda lines: [*lines[:-1], "PV_0018_0109|0|0|PR|72|0|1508", lines[-1]],
+            "count rows without a cell",
+        ),
+    ],
+)
+def test_write_region_rejects_inputs_that_do_not_match(con, tmp_path, edit, message):
+    counts = _counts_file(tmp_path, edit)
+    with pytest.raises(InputError, match=message):
+        _write(con, tmp_path, counts)
+    assert not (tmp_path / "region.parquet").exists()
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        ("UPDATE cells SET grid_id = 'ZZ_0033_0221' WHERE grid_id = 'PV_0033_0221'", "prefix"),
+        ("UPDATE cells SET grid_id = 'PV_0033_221' WHERE grid_id = 'PV_0033_0221'", "malformed"),
+        ("INSERT INTO cells SELECT * FROM cells WHERE grid_id = 'PV_0033_0221'", "duplicate"),
+    ],
+)
+def test_check_inputs_rejects_bad_cells(con, change, message):
+    load_cells_fixture(con, "prusvi_cells.psv")
+    counts = load_counts(con, FIXTURES / "PRUSVI_Grid_ACLF_matched.txt")
+    con.execute(change)
+    with pytest.raises(InputError, match=message):
+        check_inputs(con, PRUSVI, CellLayer("cells", 16, crs("prusvi")), counts)
+
+
+def test_build_counts_file_checks_metadata(con, tmp_path):
+    _, region = _write(con, tmp_path)
+    output = tmp_path / "counts.parquet"
+    assert build_counts_file(con, {PRUSVI: region}, RELEASE, GRID_YEAR, output) == 16
+    ours = json.loads(pq.read_schema(output).metadata[METADATA_KEY])
+    assert (ours["release"], ours["grid_year"]) == ("2026-11", 2026)
+    with pytest.raises(InputError, match="grid_year"):
+        build_counts_file(con, {PRUSVI: region}, RELEASE, 2025, output)
+    with pytest.raises(InputError, match="AK"):
+        build_counts_file(con, {region_for_alias("AK"): region}, RELEASE, GRID_YEAR, output)
