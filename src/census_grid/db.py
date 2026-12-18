@@ -6,10 +6,22 @@ from pathlib import Path
 
 import duckdb
 
+DEFAULT_MEMORY_LIMIT = "4GB"
 
-def connect() -> duckdb.DuckDBPyConnection:
-    """Open an in-memory DuckDB database with the spatial extension loaded."""
-    con = duckdb.connect()
+
+def connect(
+    temp_dir: Path | None = None, memory_limit: str = DEFAULT_MEMORY_LIMIT
+) -> duckdb.DuckDBPyConnection:
+    """Open an in-memory DuckDB database with the spatial extension loaded.
+
+    DuckDB keeps its memory use near `memory_limit`,
+    and writes the data that does not fit to `temp_dir`.
+    """
+    config: dict[str, str | bool | int | float | list[str]] = {"memory_limit": memory_limit}
+    if temp_dir is not None:
+        temp_dir.mkdir(parents=True, exist_ok=True)
+        config["temp_directory"] = str(temp_dir)
+    con = duckdb.connect(config=config)
     con.install_extension("spatial")
     con.load_extension("spatial")
     return con

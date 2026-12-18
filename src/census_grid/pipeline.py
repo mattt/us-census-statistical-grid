@@ -69,7 +69,7 @@ def download(settings: Settings, regions: list[Region]) -> None:
 
 
 def build_parquet(settings: Settings, regions: list[Region]) -> None:
-    con = connect()
+    con = connect(settings.work_dir / "duckdb")
     for region in regions:
         gpkg_zip, counts = _sources(settings, region)
         output = settings.region_file(region)
@@ -122,7 +122,7 @@ def build_tiles(
     output = settings.tiles_file(regions)
     try:
         result = tiles.build_tiles(
-            connect(),
+            connect(settings.work_dir / "duckdb"),
             sources,
             settings.release,
             output,
@@ -151,14 +151,21 @@ def verify_parquet(settings: Settings, regions: list[Region], *, validator: bool
         gpkg_zip, counts = _sources(settings, region)
         with extracted_member(gpkg_zip, ".gpkg", settings.work_dir) as gpkg:
             report = verify.verify_region(
-                connect(), region, path, gpkg, counts, validator=validator
+                connect(settings.work_dir / "duckdb"),
+                region,
+                path,
+                gpkg,
+                counts,
+                validator=validator,
             )
         report.print()
         ok = ok and report.ok
     counts_file = settings.counts_file()
     if counts_file.exists():
         report = verify.verify_counts_file(
-            connect(), counts_file, [settings.region_file(r) for r in REGIONS]
+            connect(settings.work_dir / "duckdb"),
+            counts_file,
+            [settings.region_file(r) for r in REGIONS],
         )
         report.print()
         ok = ok and report.ok
@@ -172,6 +179,6 @@ def verify_tiles(settings: Settings, regions: list[Region]) -> bool:
     path = settings.tiles_file(regions)
     if not path.exists():
         raise PipelineError(f"{path} does not exist; run `census-grid build tiles` first")
-    report = verify.verify_tiles(connect(), path, sources)
+    report = verify.verify_tiles(connect(settings.work_dir / "duckdb"), path, sources)
     report.print()
     return report.ok
