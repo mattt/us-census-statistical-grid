@@ -115,7 +115,11 @@ def ensure_downloaded(source: Source) -> Path:
     # Remove the old manifest first, so that a failure between the two renames
     # leaves a file without a manifest, which the next run downloads again.
     source.manifest.unlink(missing_ok=True)
-    part_path.replace(source.path)
+    try:
+        part_path.replace(source.path)
+    except BaseException:
+        part_path.unlink(missing_ok=True)
+        raise
     _write_atomically(source.manifest, json.dumps({"url": source.url, "size": expected}) + "\n")
     _log(f"saved {source.path} ({expected:,} bytes)")
     return source.path
@@ -135,7 +139,12 @@ def _write_atomically(path: Path, text: str) -> None:
         "w", dir=path.parent, prefix=path.name, suffix=".tmp", delete=False
     ) as f:
         f.write(text)
-    Path(f.name).replace(path)
+    staged = Path(f.name)
+    try:
+        staged.replace(path)
+    except BaseException:
+        staged.unlink(missing_ok=True)
+        raise
 
 
 @contextlib.contextmanager
