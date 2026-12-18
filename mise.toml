@@ -72,8 +72,8 @@ run = "cp dataset/README.md \"${CENSUS_GRID_OUTPUT_DIR:-output}/README.md\""
 
 [tasks."demo:query"]
 description = "Query the CONUS GeoParquet file over local HTTP and report the bytes read"
-run = "uv run --script scripts/query_over_http.py output/2026-11 grid_2026-11_conus.parquet"
+run = "uv run --script scripts/query_over_http.py \"${CENSUS_GRID_OUTPUT_DIR:-output}/2026-11\" grid_2026-11_conus.parquet"
 
 [tasks."demo:render"]
 description = "Render the Portland, Oregon, cells as a PNG in the cache directory"
-run = "uv run --script scripts/render_area.py output/2026-11/grid_2026-11_conus.parquet \"${CENSUS_GRID_CACHE_DIR:-$HOME/Library/Caches/census-grid}/renders/portland-2026-11.png\""
+run = "uv run --script scripts/render_area.py \"${CENSUS_GRID_OUTPUT_DIR:-output}/2026-11/grid_2026-11_conus.parquet\" \"${CENSUS_GRID_CACHE_DIR:-$HOME/Library/Caches/census-grid}/renders/portland-2026-11.png\""

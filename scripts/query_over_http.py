@@ -7,7 +7,8 @@
 The script serves a directory on a local port with HTTP range requests,
 runs one DuckDB query for the cells in a bounding box
 against a file in that directory, and prints the result,
-the number of requests and bytes that the server sent, and the time.
+the requests and bytes that the server sent, and the time.
+It counts range GET requests, other GET requests, and HEAD requests apart.
 
     uv run scripts/query_over_http.py output/2026-11 grid_2026-11_conus.parquet
 """
@@ -31,7 +32,9 @@ PORTLAND = (-122.80, 45.43, -122.50, 45.62)
 class Stats:
     def __init__(self) -> None:
         self.lock = threading.Lock()
-        self.requests = 0
+        self.range_gets = 0
+        self.full_gets = 0
+        self.heads = 0
         self.bytes = 0
 
 
@@ -50,6 +53,8 @@ def make_handler(root: Path, stats: Stats) -> type[http.server.BaseHTTPRequestHa
 
         def do_HEAD(self) -> None:
             if path := self._resolve():
+                with stats.lock:
+                    stats.heads += 1
                 self.send_response(200)
                 self.send_header("Content-Length", str(path.stat().st_size))
                 self.send_header("Accept-Ranges", "bytes")
@@ -81,7 +86,10 @@ def make_handler(root: Path, stats: Stats) -> type[http.server.BaseHTTPRequestHa
                 f.seek(start)
                 self.wfile.write(f.read(length))
             with stats.lock:
-                stats.requests += 1
+                if match:
+                    stats.range_gets += 1
+                else:
+                    stats.full_gets += 1
                 stats.bytes += length
 
     return RangeHandler
@@ -148,8 +156,9 @@ def main() -> int:
         f"{group_quarters:,} group-quarters addresses"
     )
     print(
-        f"read: {stats.bytes:,} bytes in {stats.requests} requests "
-        f"({stats.bytes / size:.2%} of {size:,} bytes)"
+        f"read: {stats.bytes:,} bytes ({stats.bytes / size:.2%} of {size:,} bytes) "
+        f"in {stats.range_gets} range GET requests and {stats.full_gets} other GET requests; "
+        f"{stats.heads} HEAD requests"
     )
     print(f"time: {seconds:.2f} s")
     print(f"duckdb {duckdb.__version__}, {os.cpu_count()} CPUs", file=sys.stderr)
