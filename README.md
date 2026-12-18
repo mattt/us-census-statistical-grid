@@ -58,7 +58,7 @@ The files of the November 2026 release, as built on 2026-12-18:
 | `grid_2026-11_himoi.parquet` | 29,869 | 820,395 |
 | `grid_2026-11_prusvi.parquet` | 16,331 | 457,280 |
 | `grid_2026-11_counts.parquet` | 9,899,369 | 145,641,656 |
-| `grid_2026-11.pmtiles` | 4,430,697 features | 118,097,227 |
+| `grid_2026-11.pmtiles` | 4,430,697 features | 118,096,718 |
 
 ### Region GeoParquet files
 
@@ -235,10 +235,12 @@ Measured on an Apple silicon Mac with 14 cores and 36 GB of memory:
 
 | Step | Time | Peak memory |
 | --- | ---: | ---: |
-| `build parquet` (all regions, including the counts file) | 25 s | 4.8 GB |
-| `build tiles` (all regions) | 64 s | 2.0 GB |
-| `verify parquet` (all regions) | 18 s | |
-| `verify tiles` (all regions) | 160 s | 0.6 GB |
+| `build parquet` (all regions, with the counts file) | 24 s | 4.8 GB |
+| `build tiles` (all regions) | 66 s | 1.9 GB |
+| `verify parquet` (all regions) | 18 s | 4.7 GB |
+| `verify tiles` (all regions) | 165 s | 0.6 GB |
+
+The times exclude downloads; the peak memory is the maximum resident set size.
 
 Commands exit with 0 on success, 1 on an error, 2 on a usage error,
 and 3 when a check fails.
