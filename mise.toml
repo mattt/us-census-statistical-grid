@@ -76,4 +76,10 @@ run = "uv run --script scripts/query_over_http.py \"${CENSUS_GRID_OUTPUT_DIR:-ou
 
 [tasks."demo:render"]
 description = "Render the Portland, Oregon, cells as a PNG in the cache directory"
-run = "uv run --script scripts/render_area.py \"${CENSUS_GRID_OUTPUT_DIR:-output}/2026-11/grid_2026-11_conus.parquet\" \"${CENSUS_GRID_CACHE_DIR:-$HOME/Library/Caches/census-grid}/renders/portland-2026-11.png\""
+# The cache directory comes from the package, so that it follows CENSUS_GRID_CACHE_DIR
+# or the platform's user cache directory, as the pipeline does.
+run = """
+set -eu
+cache="$(uv run python -c 'from census_grid.sources import default_cache_dir; print(default_cache_dir())')"
+uv run --script scripts/render_area.py "${CENSUS_GRID_OUTPUT_DIR:-output}/2026-11/grid_2026-11_conus.parquet" "$cache/renders/portland-2026-11.png"
+"""
