@@ -1,0 +1,157 @@
+{
+ "$schema": "https://proj.org/schemas/v0.5/projjson.schema.json",
+ "type": "ProjectedCRS",
+ "name": "Albers_Equal_Area_Conic_Projection_Puerto_Rico_Virgin_Islands",
+ "base_crs": {
+  "name": "GCS_unnamed",
+  "datum": {
+   "type": "GeodeticReferenceFrame",
+   "name": "D_unnamed",
+   "ellipsoid": {
+    "name": "GRS_80",
+    "semi_major_axis": 6378137,
+    "inverse_flattening": 298.257222101
+   }
+  },
+  "coordinate_system": {
+   "subtype": "ellipsoidal",
+   "axis": [
+    {
+     "name": "Longitude",
+     "abbreviation": "lon",
+     "direction": "east",
+     "unit": {
+      "type": "AngularUnit",
+      "name": "Degree",
+      "conversion_factor": 0.0174532925199433
+     }
+    },
+    {
+     "name": "Latitude",
+     "abbreviation": "lat",
+     "direction": "north",
+     "unit": {
+      "type": "AngularUnit",
+      "name": "Degree",
+      "conversion_factor": 0.0174532925199433
+     }
+    }
+   ]
+  }
+ },
+ "conversion": {
+  "name": "unnamed",
+  "method": {
+   "name": "Albers Equal Area",
+   "id": {
+    "authority": "EPSG",
+    "code": 9822
+   }
+  },
+  "parameters": [
+   {
+    "name": "Latitude of false origin",
+    "value": 17.623468,
+    "unit": {
+     "type": "AngularUnit",
+     "name": "Degree",
+     "conversion_factor": 0.0174532925199433
+    },
+    "id": {
+     "authority": "EPSG",
+     "code": 8821
+    }
+   },
+   {
+    "name": "Longitude of false origin",
+    "value": -66.2557125,
+    "unit": {
+     "type": "AngularUnit",
+     "name": "Degree",
+     "conversion_factor": 0.0174532925199433
+    },
+    "id": {
+     "authority": "EPSG",
+     "code": 8822
+    }
+   },
+   {
+    "name": "Latitude of 1st standard parallel",
+    "value": 17.7808903333333,
+    "unit": {
+     "type": "AngularUnit",
+     "name": "Degree",
+     "conversion_factor": 0.0174532925199433
+    },
+    "id": {
+     "authority": "EPSG",
+     "code": 8823
+    }
+   },
+   {
+    "name": "Latitude of 2nd standard parallel",
+    "value": 18.4105796666667,
+    "unit": {
+     "type": "AngularUnit",
+     "name": "Degree",
+     "conversion_factor": 0.0174532925199433
+    },
+    "id": {
+     "authority": "EPSG",
+     "code": 8824
+    }
+   },
+   {
+    "name": "Easting at false origin",
+    "value": 0,
+    "unit": {
+     "type": "LinearUnit",
+     "name": "METER",
+     "conversion_factor": 1
+    },
+    "id": {
+     "authority": "EPSG",
+     "code": 8826
+    }
+   },
+   {
+    "name": "Northing at false origin",
+    "value": 0,
+    "unit": {
+     "type": "LinearUnit",
+     "name": "METER",
+     "conversion_factor": 1
+    },
+    "id": {
+     "authority": "EPSG",
+     "code": 8827
+    }
+   }
+  ]
+ },
+ "coordinate_system": {
+  "subtype": "Cartesian",
+  "axis": [
+   {
+    "name": "Easting",
+    "abbreviation": "E",
+    "direction": "east",
+    "unit": {
+     "type": "LinearUnit",
+     "name": "METER",
+     "conversion_factor": 1
+    }
+   },
+   {
+    "name": "Northing",
+    "abbreviation": "N",
+    "direction": "north",
+    "unit": {
+     "type": "LinearUnit",
+     "name": "METER",
+     "conversion_factor": 1
+    }
+   }
+  ]
+ }
+}
