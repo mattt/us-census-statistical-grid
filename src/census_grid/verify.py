@@ -36,6 +36,9 @@ cell's square, in degrees; the Census values have 6 decimal places."""
 VALIDATOR = ["uvx", "--from", "geoparquet-io==1.8.0", "gpio", "check", "spec"]
 """The external GeoParquet validator."""
 
+BOUNDS_MARGIN_DEG = 0.25
+"""How far the archive's bounds may extend past the centers of the cells, in degrees."""
+
 FULL_CHECK_MAX_ZOOM = 5
 """Tiles at zoom levels up to this one are all decoded and summed."""
 
@@ -729,7 +732,9 @@ def _check_tiles_metadata(
     inner = one(con, f"SELECT {extent} FROM read_parquet({files}) {where}")
     outer = one(con, f"SELECT {extent} FROM read_parquet({files})")
     bounds = header["bounds"]
-    margin = 0.05
+    # A large block's rectangle has straight edges in the region's projection,
+    # so its corners can reach a little past the extent of the cell centers.
+    margin = BOUNDS_MARGIN_DEG
     holds = (
         bounds[0] <= inner[0]
         and bounds[1] <= inner[1]
