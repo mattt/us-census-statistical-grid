@@ -1,0 +1,37 @@
+[project]
+name = "census-grid"
+version = "0.1.0"
+description = "Convert the U.S. Census Bureau Statistical Grid to GeoParquet and PMTiles"
+readme = "README.md"
+requires-python = ">=3.14"
+dependencies = [
+    "duckdb>=2.0.1",
+    "mapbox-vector-tile>=2.3.0",
+    "platformdirs>=4.16.0",
+    "pmtiles>=3.8.2",
+    "pyarrow>=26.0.1",
+]
+
+[project.scripts]
+census-grid = "census_grid:main"
+
+[build-system]
+requires = ["uv_build>=0.13.7,<0.14.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "ruff>=0.17.8",
+    "ty>=1.5.0",
+]
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["tests"]

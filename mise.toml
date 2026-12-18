@@ -1,0 +1,67 @@
+[tools]
+python = "3.14"
+uv = "0.13"
+
+[env]
+_.python.venv = { path = ".venv", create = false }
+
+[tasks.setup]
+description = "Install the Python environment from uv.lock"
+run = "uv sync --locked"
+
+[tasks.download]
+description = "Download the source files into the cache"
+depends = ["setup"]
+run = "uv run census-grid download"
+
+[tasks."build:parquet"]
+description = "Build the GeoParquet files and the counts file"
+depends = ["setup"]
+run = "uv run census-grid build parquet"
+
+[tasks."build:tiles"]
+description = "Build the PMTiles archive from the GeoParquet files"
+depends = ["setup"]
+run = "uv run census-grid build tiles"
+
+[tasks.build]
+description = "Build all outputs"
+run = [{ task = "build:parquet" }, { task = "build:tiles" }]
+
+[tasks."verify:parquet"]
+description = "Check the GeoParquet files against the source files"
+depends = ["setup"]
+run = "uv run census-grid verify parquet"
+
+[tasks."verify:tiles"]
+description = "Check the PMTiles archive against the GeoParquet files"
+depends = ["setup"]
+run = "uv run census-grid verify tiles"
+
+[tasks.verify]
+description = "Check all outputs"
+run = [{ task = "verify:parquet" }, { task = "verify:tiles" }]
+
+[tasks.test]
+description = "Run the unit tests"
+depends = ["setup"]
+run = "uv run pytest"
+
+[tasks.lint]
+description = "Lint and check formatting with Ruff"
+depends = ["setup"]
+run = ["uv run ruff check", "uv run ruff format --check"]
+
+[tasks.format]
+description = "Format the code with Ruff"
+depends = ["setup"]
+run = ["uv run ruff check --fix", "uv run ruff format"]
+
+[tasks.typecheck]
+description = "Type check with ty"
+depends = ["setup"]
+run = "uv run ty check"
+
+[tasks.check]
+description = "Run the lint, the type check, and the unit tests"
+depends = ["lint", "typecheck", "test"]
