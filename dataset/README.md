@@ -127,7 +127,10 @@ The counts file has the same columns without `geometry` and `bbox`.
 
 Each region has its own Albers equal-area conic projection;
 the `geo` metadata of each file gives it as PROJJSON,
-unchanged from the Census Bureau's GeoPackage.
+as GDAL converts it from the WKT in the Census Bureau's GeoPackage.
+No CRS has an EPSG code of its own.
+The CONUS CRS, `NAD83 / Conus Albers`, is on the North American Datum 1983 (EPSG 6269);
+the other five are on an unnamed datum with the GRS 1980 ellipsoid.
 Rows follow a Hilbert curve over the cells, in row groups of 32,768 rows.
 
 The PMTiles archive has one layer, `grid`,
@@ -138,6 +141,14 @@ Each lower zoom level shows blocks of twice the edge length,
 down to 512 by 512 cells at zoom level 0,
 whose counts are the sums of their cells.
 Cells and blocks without addresses are left out of the tiles.
+
+A block's polygon is an approximate display shape:
+the rectangle around the block's cells, with its four corners in longitude and latitude.
+The polygons of one zoom level can overlap, most at the lowest zoom levels.
+A block's `grid_id` is the ID of its northwest position,
+which may have no cell in the Census grid.
+To sum counts from the tiles, count each `grid_id` once per zoom level;
+for exact sums over an area, use the Parquet files.
 
 ## Notes
 
@@ -153,6 +164,11 @@ Cells and blocks without addresses are left out of the tiles.
 The `census-grid` pipeline downloads the source files,
 joins them with DuckDB, writes the GeoParquet files with pyarrow,
 and builds the tiles with tippecanoe.
-It checks the outputs against the sources:
-row counts, the join, the sums against each count file's `TOTAL` row,
-every value, the squares' sizes and positions, and the tile totals at every zoom level.
+The build stops unless each region's cells and count rows match one to one
+and the count file's `TOTAL` row equals the sums of its rows.
+The checks compare the GeoParquet files with the sources:
+row counts, the join, the sums, every value, and the squares' sizes and positions.
+For the tiles, they compare every feature's ID and counts with the GeoParquet files
+at zoom levels 0 to 5, and, at every zoom level,
+the features in the tiles around one place in each region.
+They do not decode every tile at zoom levels 6 to 10.
