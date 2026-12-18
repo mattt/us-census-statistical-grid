@@ -1,10 +1,12 @@
+import json
 import shutil
 
+import pyarrow.parquet as pq
 import pytest
 from conftest import FIXTURES, GRID_YEAR, RELEASE, region_file
 
 from census_grid import pipeline
-from census_grid.parquet import build_counts_file
+from census_grid.parquet import METADATA_KEY, build_counts_file
 from census_grid.regions import REGIONS
 from census_grid.tiles import TileSettings, build_tiles, features_sql, zoom_ranges
 from census_grid.verify import (
@@ -119,3 +121,30 @@ def test_verify_tiles_compares_the_settings(con, tmp_path):
         TileSettings(RELEASE.label, 2025, ["PRUSVI"]),
     ):
         assert not verify_tiles(con, archive, [source], other).ok
+
+
+def _rewrite_counts(source_path, target_path, reverse=False, regions=None):
+    table = pq.read_table(source_path)
+    metadata = dict(table.schema.metadata)
+    if regions is not None:
+        ours = json.loads(metadata[METADATA_KEY])
+        metadata[METADATA_KEY] = json.dumps({**ours, "regions": regions}).encode()
+    if reverse:
+        table = table.take(list(range(table.num_rows - 1, -1, -1)))
+    pq.write_table(table.replace_schema_metadata(metadata), target_path, compression="zstd")
+
+
+@pytest.mark.parametrize(
+    "change",
+    [{"reverse": True}, {"regions": ["grid_2026-11_as.parquet"]}],
+    ids=["reversed-rows", "other-inputs"],
+)
+def test_verify_counts_file_checks_order_and_inputs(con, tmp_path, change):
+    source = region_file(con, tmp_path)
+    output = tmp_path / "counts.parquet"
+    build_counts_file(con, {source.region: source.path}, RELEASE, GRID_YEAR, output)
+    files = {source.region: source.path}
+    assert verify_counts_file(con, output, files, RELEASE, GRID_YEAR).ok
+    corrupt = tmp_path / "corrupt.parquet"
+    _rewrite_counts(output, corrupt, **change)
+    assert not verify_counts_file(con, corrupt, files, RELEASE, GRID_YEAR).ok

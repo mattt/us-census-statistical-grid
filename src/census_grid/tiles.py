@@ -37,7 +37,7 @@ from census_grid.grid import (
     block_index_sql,
     block_size_for_zoom,
 )
-from census_grid.parquet import check_region_metadata, read_metadata
+from census_grid.parquet import InputError, check_region_metadata, read_metadata
 from census_grid.regions import REGIONS, Region
 from census_grid.release import Release
 
@@ -90,7 +90,10 @@ def read_region_file(region: Region, path: Path, release: Release, grid_year: in
     """
     check_region_metadata(path, region, release, grid_year)
     ours = read_metadata(path)
-    geo = json.loads((pq.read_schema(path).metadata or {})[b"geo"])
+    metadata = pq.read_schema(path).metadata or {}
+    if b"geo" not in metadata:
+        raise InputError(f"{path.name}: no 'geo' metadata")
+    geo = json.loads(metadata[b"geo"])
     crs = json.dumps(geo["columns"]["geometry"]["crs"])
     return RegionFile(region, path, GridOrigin(*ours["grid_origin"]), crs)
 

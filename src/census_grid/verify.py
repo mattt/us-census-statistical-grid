@@ -31,6 +31,7 @@ from census_grid.grid import (
     parse_grid_id,
 )
 from census_grid.parquet import (
+    ATTRIBUTE_FIELDS,
     GEOPARQUET_VERSION,
     METADATA_KEY,
     InputError,
@@ -38,7 +39,7 @@ from census_grid.parquet import (
     load_cells,
     read_metadata,
 )
-from census_grid.regions import Region
+from census_grid.regions import REGIONS, Region
 from census_grid.release import Release
 from census_grid.tiles import LAYER, TILES_METADATA_KEY, RegionFile, TileSettings
 
@@ -80,6 +81,24 @@ PLACES: dict[str, Place] = {
     "PRUSVI": Place("San Juan, Puerto Rico", 18.466, -66.106),
 }
 """A known area in each region, for decoding tiles."""
+
+
+REQUIRED_COLUMNS = (
+    "grid_id",
+    "region",
+    "grid_row",
+    "grid_col",
+    "housing_unit_addresses",
+    "group_quarters_addresses",
+    "centroid_lon",
+    "centroid_lat",
+    "geometry",
+    "bbox.xmin",
+    "bbox.ymin",
+    "bbox.xmax",
+    "bbox.ymax",
+)
+"""Columns that must have a value in every row of a region file."""
 
 
 @dataclass
@@ -280,9 +299,9 @@ def verify_region(
         con,
         """
         SELECT count(*) FROM out JOIN cells AS c USING (grid_id)
-        WHERE out.geometry <> ST_AsWKB(c.geom)::BLOB
-           OR out.centroid_lon <> c.centlon::DOUBLE
-           OR out.centroid_lat <> c.centlat::DOUBLE
+        WHERE out.geometry IS DISTINCT FROM ST_AsWKB(c.geom)::BLOB
+           OR out.centroid_lon IS DISTINCT FROM c.centlon::DOUBLE
+           OR out.centroid_lat IS DISTINCT FROM c.centlat::DOUBLE
         """,
     )
     report.check(
@@ -294,10 +313,10 @@ def verify_region(
         con,
         f"""
         SELECT count(*) FROM out
-        WHERE region <> {quote(region.alias)}
-           OR substr(grid_id, 1, 2) <> {quote(region.prefix)}
-           OR grid_row <> substr(grid_id, 4, 4)::INTEGER
-           OR grid_col <> substr(grid_id, 9, 4)::INTEGER
+        WHERE region IS DISTINCT FROM {quote(region.alias)}
+           OR substr(grid_id, 1, 2) IS DISTINCT FROM {quote(region.prefix)}
+           OR grid_row IS DISTINCT FROM TRY_CAST(substr(grid_id, 4, 4) AS INTEGER)
+           OR grid_col IS DISTINCT FROM TRY_CAST(substr(grid_id, 9, 4) AS INTEGER)
         """,
     )
     report.check(
@@ -305,8 +324,33 @@ def verify_region(
         f"{mismatched:,} rows with a region, row, or column that does not match the GRID_ID",
     )
 
-    _check_geometry(con, report, path)
-    _check_metadata(report, path, cells.projjson)
+    nulls = {
+        name: count
+        for name, count in zip(
+            REQUIRED_COLUMNS,
+            one(
+                con,
+                "SELECT "
+                + ", ".join(f"count(*) FILTER ({column} IS NULL)" for column in REQUIRED_COLUMNS)
+                + " FROM out",
+            ),
+            strict=True,
+        )
+        if count
+    }
+    report.check(not nulls, f"missing values in required columns: {nulls or 'none'}")
+
+    metadata = pq.read_schema(path).metadata or {}
+    missing = [key.decode() for key in (b"geo", METADATA_KEY) if key not in metadata]
+    if report.check(
+        not missing,
+        f"metadata keys present: geo, {METADATA_KEY.decode()}"
+        + (f"; missing {missing}" if missing else ""),
+    ):
+        _check_geometry(con, report, path)
+        _check_metadata(report, path, cells.projjson)
+    else:
+        report.note("skipped the geometry and geo metadata checks, which need the metadata")
     if validator:
         _run_validator(report, path)
     con.execute("DROP VIEW out")
@@ -370,8 +414,8 @@ def _check_geometry(con: duckdb.DuckDBPyConnection, report: Report, path: Path) 
         con,
         """
         SELECT count(*) FROM shapes
-        WHERE bbox.xmin <> ST_XMin(g) OR bbox.ymin <> ST_YMin(g)
-           OR bbox.xmax <> ST_XMax(g) OR bbox.ymax <> ST_YMax(g)
+        WHERE bbox.xmin IS DISTINCT FROM ST_XMin(g) OR bbox.ymin IS DISTINCT FROM ST_YMin(g)
+           OR bbox.xmax IS DISTINCT FROM ST_XMax(g) OR bbox.ymax IS DISTINCT FROM ST_YMax(g)
         """,
     )
     report.check(bad_bbox == 0, f"{bad_bbox:,} bbox values that differ from the polygon's bounds")
@@ -443,9 +487,14 @@ def verify_counts_file(
 ) -> Report:
     """Check the counts file against the regions' GeoParquet files."""
     report = Report(path.name)
+    region_files = {r: region_files[r] for r in REGIONS if r in region_files}
     ours = read_metadata(path)
-    found = {"release": ours.get("release"), "grid_year": ours.get("grid_year")}
-    expected = {"release": release.label, "grid_year": grid_year}
+    found = {key: ours.get(key) for key in ("release", "grid_year", "regions")}
+    expected = {
+        "release": release.label,
+        "grid_year": grid_year,
+        "regions": [p.name for p in region_files.values()],
+    }
     report.check(found == expected, f"metadata: {found} (expected {expected})")
     for region, region_path in region_files.items():
         try:
@@ -468,18 +517,35 @@ def verify_counts_file(
         f"rows and sums: counts file {a[0]:,}, {a[1]:,}, {a[2]:,}; "
         f"region files {b[0]:,}, {b[1]:,}, {b[2]:,}",
     )
+    # Row i of the counts file must equal row i of the region files read one after
+    # another, in the order of REGIONS, each in its own row order.
+    columns = [field.name for field in ATTRIBUTE_FIELDS]
+    order = (
+        "CASE region "
+        + " ".join(f"WHEN {quote(r.alias)} THEN {i}" for i, r in enumerate(REGIONS))
+        + " END"
+    )
+    differ_sql = " OR ".join(f"a.{c} IS DISTINCT FROM b.{c}" for c in columns)
     (differ,) = one(
         con,
         f"""
-        SELECT count(*) FROM (
-            (SELECT * EXCLUDE (geometry, bbox) FROM read_parquet({files})
-             EXCEPT ALL SELECT * FROM read_parquet({quote(path)}))
-            UNION ALL
-            (SELECT * FROM read_parquet({quote(path)})
-             EXCEPT ALL SELECT * EXCLUDE (geometry, bbox) FROM read_parquet({files})))
+        WITH a AS (
+            SELECT file_row_number AS position, {", ".join(columns)}
+            FROM read_parquet({quote(path)}, file_row_number = true)
+        ),
+        b AS (
+            SELECT row_number() OVER (ORDER BY {order}, file_row_number) - 1 AS position,
+                   {", ".join(columns)}
+            FROM read_parquet({files}, file_row_number = true)
+        )
+        SELECT count(*) FROM a FULL JOIN b USING (position) WHERE {differ_sql}
         """,
     )
-    report.check(differ == 0, f"{differ:,} rows differ from the region files")
+    report.check(
+        differ == 0,
+        f"{differ:,} rows differ from the region files at the same position, "
+        "with the regions in the order AK, AS, CONUS, GUCNMI, HIMOI, PRUSVI",
+    )
     return report
 
 
@@ -527,44 +593,64 @@ def area_filter(tiles: list[tuple[int, int]], zoom: int) -> str:
     return f"({lons}) AND centroid_lat BETWEEN {south} AND {north}"
 
 
+TILE_EXTENT = 4096
+"""The coordinate extent of every tile's layer, tippecanoe's default."""
+
+
 @dataclass(frozen=True)
 class Feature:
+    """A decoded feature's properties, as the tile stores them, without conversion."""
+
     grid_id: str
-    block_size: int
-    housing_unit_addresses: int
-    group_quarters_addresses: int
+    block_size: Any
+    housing_unit_addresses: Any
+    group_quarters_addresses: Any
+
+    @property
+    def integral(self) -> bool:
+        """Whether the block size and both counts are stored as integers."""
+        values = (self.block_size, self.housing_unit_addresses, self.group_quarters_addresses)
+        return all(type(v) is int for v in values)
 
 
-def decode_tile(data: bytes) -> list[tuple[Feature, dict[str, Any]]]:
-    """Decode a tile's features, with their geometry in tile units, y increasing downward."""
+def decode_tile(data: bytes) -> tuple[int | None, list[tuple[Feature, dict[str, Any]]]]:
+    """Decode a tile's layer extent and features,
+    with their geometry in tile units, y increasing downward."""
     if data[:2] == b"\x1f\x8b":
         data = gzip.decompress(data)
     layers = mapbox_vector_tile.decode(data, default_options={"y_coord_down": True})
+    layer = layers.get(LAYER, {})
     features = []
-    for feature in layers.get(LAYER, {}).get("features", []):
+    for feature in layer.get("features", []):
         p = feature["properties"]
         features.append(
             (
                 Feature(
-                    p["grid_id"],
-                    int(p["block_size"]),
-                    int(p["housing_unit_addresses"]),
-                    int(p["group_quarters_addresses"]),
+                    p.get("grid_id"),
+                    p.get("block_size"),
+                    p.get("housing_unit_addresses"),
+                    p.get("group_quarters_addresses"),
                 ),
                 feature["geometry"],
             )
         )
-    return features
+    return layer.get("extent"), features
 
 
 class TileReader:
     def __init__(self, path: Path) -> None:
         self._file = path.open("rb")
         self._reader = Reader(MmapSource(self._file))
+        self.extents: dict[int | None, str] = {}
+        """Each layer extent seen, with the first tile that has it."""
 
     def features(self, zoom: int, x: int, y: int) -> list[tuple[Feature, dict[str, Any]]]:
         data = self._reader.get(zoom, x, y)
-        return decode_tile(data) if data else []
+        if not data:
+            return []
+        extent, features = decode_tile(data)
+        self.extents.setdefault(extent, f"{zoom}/{x}/{y}")
+        return features
 
     def close(self) -> None:
         self._file.close()
@@ -583,6 +669,11 @@ def _unique(features: Iterator[Feature]) -> tuple[dict[str, Feature], int]:
         if old != feature:
             conflicts += 1
     return merged, conflicts
+
+
+def _number(value: Any) -> int | float:
+    """A decoded count for a sum in a message; a missing or text value counts as 0."""
+    return value if type(value) in (int, float) else 0
 
 
 def _conflicts(n: int) -> str:
@@ -701,28 +792,46 @@ def verify_tiles(
                 for k, f in features.items()
             }
             wrong_size = [k for k, f in features.items() if f.block_size != size_at(zoom)]
+            fractional = [k for k, f in features.items() if not f.integral]
             differ = sorted(k for k in want.keys() | got.keys() if want.get(k) != got.get(k))
             totals = (
-                sum(v[0] for v in got.values()),
-                sum(v[1] for v in got.values()),
+                sum(_number(v[0]) for v in got.values()),
+                sum(_number(v[1]) for v in got.values()),
             )
+            bad = differ + wrong_size + fractional
             report.check(
-                not differ and not wrong_size and not conflicts,
-                f"zoom {zoom}, all tiles: {len(got):,} blocks of {size_at(zoom)} by "
+                not bad and not conflicts,
+                f"zoom {zoom}, the union of all tiles: {len(got):,} blocks of {size_at(zoom)} by "
                 f"{size_at(zoom)} cells, expected {len(want):,}; sums {totals[0]:,} and "
                 f"{totals[1]:,}; {len(differ)} IDs missing, extra, or with other counts; "
-                f"{len(wrong_size)} with another block size{_conflicts(conflicts)}"
-                + (f": {_sample(differ + wrong_size)}" if differ or wrong_size else "")
+                f"{len(wrong_size)} with another block size; "
+                f"{len(fractional)} with a value that is not an integer{_conflicts(conflicts)}"
+                + (f": {_sample(bad)}" if bad else "")
                 + f" [{time.monotonic() - start:.1f} s]",
             )
 
         # A known area in each region, at every zoom level.
+        prefixes = {s.region.prefix for s in sources}
         for source in sources:
             place = PLACES[source.region.alias]
             for zoom in range(expected.min_zoom, expected.max_zoom + 1):
                 _check_place(
-                    con, report, reader, source, place, zoom, size_at(zoom), expected.keep_empty
+                    con,
+                    report,
+                    reader,
+                    source,
+                    prefixes,
+                    place,
+                    zoom,
+                    size_at(zoom),
+                    expected.keep_empty,
                 )
+        report.check(
+            set(reader.extents) == {TILE_EXTENT},
+            f"layer extents of the decoded tiles: "
+            f"{', '.join(f'{e} (first in {t})' for e, t in reader.extents.items())} "
+            f"(expected {TILE_EXTENT})",
+        )
     finally:
         reader.close()
     return report
@@ -733,15 +842,19 @@ def _check_place(
     report: Report,
     reader: TileReader,
     source: RegionFile,
+    prefixes: set[str],
     place: Place,
     zoom: int,
     size: int,
     keep_empty: bool,
 ) -> None:
     """Decode the 3 by 3 tiles around a place and check each feature of the region:
-    its block size and alignment, its counts against the sums of its cells,
+    that it is an expected block, its block size and alignment,
+    that its values are integers, its counts against the sums of its cells,
     and, for features inside the center tile, the position of its polygon.
-    Also check that every expected block in the area is present."""
+    Also check that every expected block in the area is present,
+    and that every other feature has a well-formed ID with the prefix of a region
+    in the archive."""
     cx, cy = tile_for(place.lon, place.lat, zoom)
     n = 2**zoom
     tiles = sorted(
@@ -749,7 +862,21 @@ def _check_place(
     )
     where = f"{place.name}, zoom {zoom}"
     decoded, conflicts = _unique(f for x, y in tiles for f, _ in reader.features(zoom, x, y))
-    ours = {k: f for k, f in decoded.items() if k.startswith(source.region.prefix + "_")}
+    foreign = sorted(
+        str(k)
+        for k in decoded
+        if not isinstance(k, str)
+        or (m := GRID_ID_PATTERN.fullmatch(k)) is None
+        or m.group(1) not in prefixes
+    )
+    ours = {
+        k: f
+        for k, f in decoded.items()
+        if isinstance(k, str)
+        and (m := GRID_ID_PATTERN.fullmatch(k)) is not None
+        and m.group(1) == source.region.prefix
+    }
+    fractional = sorted(k for k, f in ours.items() if not f.integral)
 
     misaligned = []
     for k, f in ours.items():
@@ -762,7 +889,8 @@ def _check_place(
     con.execute(
         f"CREATE OR REPLACE TEMP TABLE {blocks} AS " + expected_blocks_sql(source, size, keep_empty)
     )
-    con.execute("CREATE OR REPLACE TEMP TABLE decoded (grid_id VARCHAR, h BIGINT, g BIGINT)")
+    # DOUBLE, so that a fractional count stays fractional and differs from the cell sums.
+    con.execute("CREATE OR REPLACE TEMP TABLE decoded (grid_id VARCHAR, h DOUBLE, g DOUBLE)")
     if ours:
         con.executemany(
             "INSERT INTO decoded VALUES (?, ?, ?)",
@@ -786,6 +914,15 @@ def _check_place(
         ).fetchall()
     ]
 
+    # Decoded features that are not expected blocks, such as a block without addresses
+    # in a build that leaves them out, or an ID that no block has.
+    extra = [
+        r[0]
+        for r in con.execute(
+            f"SELECT grid_id FROM decoded ANTI JOIN {blocks} USING (grid_id) ORDER BY 1"
+        ).fetchall()
+    ]
+
     # Each decoded feature's counts against the sums of its cells.
     con.execute(
         f"""
@@ -804,7 +941,8 @@ def _check_place(
     wrong = [
         r[0]
         for r in con.execute(
-            "SELECT grid_id FROM truth WHERE h <> cell_h OR g <> cell_g ORDER BY 1"
+            "SELECT grid_id FROM truth "
+            "WHERE h IS DISTINCT FROM cell_h OR g IS DISTINCT FROM cell_g ORDER BY 1"
         ).fetchall()
     ]
     h, g, cell_h, cell_g, cells = one(
@@ -812,13 +950,16 @@ def _check_place(
         "SELECT coalesce(sum(h), 0), coalesce(sum(g), 0), coalesce(sum(cell_h), 0), "
         "coalesce(sum(cell_g), 0), coalesce(sum(cells), 0) FROM truth",
     )
+    bad = wrong + missing + extra + misaligned + fractional + foreign
     report.check(
-        not missing and not wrong and not misaligned and not conflicts and len(ours) > 0,
+        not bad and not conflicts and len(ours) > 0,
         f"{where}: {len(ours):,} features of {size} by {size} cells in {len(tiles)} tiles; "
-        f"sums {h:,} and {g:,}; their {cells:,} cells in the GeoParquet sum to "
+        f"sums {h:,.0f} and {g:,.0f}; their {cells:,} cells in the GeoParquet sum to "
         f"{cell_h:,} and {cell_g:,}; {len(wrong)} with wrong counts, {len(missing)} missing, "
-        f"{len(misaligned)} with a wrong block size or alignment{_conflicts(conflicts)}"
-        + (f": {_sample(wrong + missing + misaligned)}" if wrong or missing or misaligned else ""),
+        f"{len(extra)} not expected, {len(misaligned)} with a wrong block size or alignment, "
+        f"{len(fractional)} with a value that is not an integer, "
+        f"{len(foreign)} with a malformed ID or another prefix{_conflicts(conflicts)}"
+        + (f": {_sample(bad)}" if bad else ""),
     )
     _check_positions(con, report, reader, source, blocks, zoom, cx, cy, where)
     for table in ("decoded", "truth", blocks):
@@ -847,7 +988,7 @@ def _check_positions(
             f"AND south >= {south} AND north <= {north}"
         ).fetchall()
     }
-    extent = 4096
+    extent = TILE_EXTENT
     n = 2**zoom
 
     def to_units(lon: float, lat: float) -> tuple[float, float]:
@@ -858,7 +999,10 @@ def _check_positions(
 
     checked = 0
     off = []
-    for feature, geometry in reader.features(zoom, x, y):
+    features = reader.features(zoom, x, y)
+    present = {feature.grid_id for feature, _ in features}
+    absent = sorted(set(expected) - present)
+    for feature, geometry in features:
         bounds = expected.get(feature.grid_id)
         if bounds is None:
             continue
@@ -892,10 +1036,12 @@ def _check_positions(
         if worst > POSITION_TOLERANCE_UNITS:
             off.append(f"{feature.grid_id} ({worst:.1f} units)")
     report.check(
-        not off and (checked > 0 or not expected),
-        f"{where}: {checked:,} polygons inside tile {zoom}/{x}/{y} lie within "
-        f"{POSITION_TOLERANCE_UNITS} tile units of their expected extent; {len(off)} do not"
-        + (f": {_sample(off)}" if off else ""),
+        not off and not absent,
+        f"{where}: tile {zoom}/{x}/{y} holds {checked:,} of the {len(expected):,} expected "
+        f"blocks whose rectangles lie wholly inside it; {len(absent)} are absent; "
+        f"the bounding boxes of {len(off)} polygons differ from their expected rectangles' "
+        f"by more than {POSITION_TOLERANCE_UNITS} tile units"
+        + (f": {_sample(absent + off)}" if absent or off else ""),
     )
 
 
