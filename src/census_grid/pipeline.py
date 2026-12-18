@@ -39,14 +39,19 @@ class Settings:
         """Intermediate files; each step removes its own when it ends."""
         return self.cache_dir / "work"
 
+    @property
+    def release_dir(self) -> Path:
+        """The outputs of one release, such as `output/2026-11/`."""
+        return self.output_dir / self.release.label
+
     def region_file(self, region: Region) -> Path:
-        return self.output_dir / parquet.region_parquet_name(self.release, region)
+        return self.release_dir / parquet.region_parquet_name(self.release, region)
 
     def counts_file(self) -> Path:
-        return self.output_dir / parquet.counts_parquet_name(self.release)
+        return self.release_dir / parquet.counts_parquet_name(self.release)
 
     def tiles_file(self, regions: list[Region]) -> Path:
-        return self.output_dir / tiles.tiles_name(self.release, regions)
+        return self.release_dir / tiles.tiles_name(self.release, regions)
 
 
 def _log(message: str) -> None:
