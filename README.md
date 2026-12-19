@@ -9,6 +9,8 @@ Use **GeoParquet** for cell polygons and counts by region,
 
 The outputs come from the November 2026 release (`112026`) of the address counts
 and the 2026 grid.
+The built files of this release are in the Hugging Face dataset
+[`mattt/us-census-statistical-grid`](https://huggingface.co/datasets/mattt/us-census-statistical-grid).
 **The U.S. Census Bureau does not endorse these outputs or this pipeline.**
 
 ## Files
@@ -100,7 +102,7 @@ Filtering by centroid lets DuckDB read just a few row groups.
 ```sql
 INSTALL httpfs; LOAD httpfs;
 SELECT grid_id, housing_unit_addresses, geometry
-FROM 'https://example.com/2026-11/grid_2026-11_conus.parquet'
+FROM 'https://huggingface.co/datasets/mattt/us-census-statistical-grid/resolve/main/2026-11/grid_2026-11_conus.parquet'
 WHERE centroid_lon BETWEEN -122.80 AND -122.50
   AND centroid_lat BETWEEN 45.43 AND 45.62;
 ```
