@@ -35,16 +35,20 @@ for this layout.
 
 ### November 2026 release, built on 2026-12-18
 
-| File | Rows or features | Bytes |
+| File | Rows or features | Size |
 | --- | ---: | ---: |
-| `grid_2026-11_ak.parquet` | 1,735,630 | 44,533,993 |
-| `grid_2026-11_as.parquet` | 1,700 | 62,605 |
-| `grid_2026-11_conus.parquet` | 8,108,548 | 212,300,303 |
-| `grid_2026-11_gucnmi.parquet` | 7,291 | 215,256 |
-| `grid_2026-11_himoi.parquet` | 29,869 | 820,434 |
-| `grid_2026-11_prusvi.parquet` | 16,331 | 457,331 |
-| `grid_2026-11_counts.parquet` | 9,899,369 | 145,641,749 |
-| `grid_2026-11.pmtiles` | 4,430,697 input features | 118,096,600 |
+| `grid_2026-11_ak.parquet` | 1,735,630 | 44.5 MB |
+| `grid_2026-11_as.parquet` | 1,700 | 62.6 kB |
+| `grid_2026-11_conus.parquet` | 8,108,548 | 212 MB |
+| `grid_2026-11_gucnmi.parquet` | 7,291 | 215 kB |
+| `grid_2026-11_himoi.parquet` | 29,869 | 820 kB |
+| `grid_2026-11_prusvi.parquet` | 16,331 | 457 kB |
+| `grid_2026-11_counts.parquet` | 9,899,369 | 146 MB |
+| `grid_2026-11.pmtiles` | 4,430,697 input features | 118 MB |
+
+Sizes use decimal units: 1 MB is 1,000,000 bytes.
+Tools such as `ls -lh` use binary units, where M is 1,048,576 bytes,
+and show smaller numbers.
 
 tippecanoe takes 4,430,697 cells and blocks as input.
 Copying each feature into every tile it touches gives
@@ -103,9 +107,9 @@ WHERE centroid_lon BETWEEN -122.80 AND -122.50
 
 On 2026-12-18, selecting all columns with this filter returned 494 cells
 from a local HTTP server.
-DuckDB read 1,582,490 of 212,300,303 bytes
+DuckDB read 1.58 MB of the 212 MB file
 in 4 range GET requests after 1 HEAD request.
-Summing both counts took 1,120,492 bytes
+Summing both counts took 1.12 MB
 in 5 range GET requests after 1 HEAD request.
 `scripts/query_over_http.py` repeats the measurement.
 
@@ -277,13 +281,11 @@ tippecanoe runs without dropping, simplification, or tile size limits,
 so it keeps every input cell and block without thinning.
 
 Both builds below used all regions of the November 2026 release on 2026-12-18.
-The earlier pipeline omitted the grid year from metadata,
-so the first archive size differs from the release.
 
-| | Input features | Archive bytes | Intermediate GeoJSON bytes | Build time |
+| | Input features | Archive | Intermediate GeoJSON | Build time |
 | --- | ---: | ---: | ---: | ---: |
-| Cells without addresses left out | 4,430,697 | 118,097,227 | 1,520,523,607 | 64 s |
-| Every cell kept | 13,216,266 | 342,506,023 | 4,554,934,346 | 164 s |
+| Cells without addresses left out | 4,430,697 | 118 MB | 1.52 GB | 64 s |
+| Every cell kept | 13,216,266 | 343 MB | 4.55 GB | 164 s |
 
 ## Building
 
@@ -335,11 +337,11 @@ or 3 on verification failure.
 
 ### Build time and resources
 
-A full build downloads 732 MB (732,197,534 bytes).
+A full build downloads 732 MB.
 Only downloads matching `Content-Length` are cached for reuse.
 One release takes about 1.3 GB including the cache.
 Tiling needs about 2.1 GB of free space while it runs:
-1.5 GB (1,520,523,607 bytes) of GeoJSON for tippecanoe,
+1.52 GB of GeoJSON for tippecanoe,
 plus tippecanoe's own temporary files.
 The 2.1 GB is the largest drop in free disk space
 during one build of all regions on 2026-12-18.
