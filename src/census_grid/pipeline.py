@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import contextlib
+import fcntl
+import os
 import subprocess
 import sys
 import zipfile
@@ -78,6 +80,28 @@ def _errors(context: str = "") -> Generator[None]:
 
 
 @contextlib.contextmanager
+def _release_locked(release_dir: Path) -> Generator[None]:
+    """Hold an exclusive lock on the release directory.
+
+    The lock is `flock` on the directory itself, so it leaves no file behind,
+    and the system releases it when the process ends, also after a crash.
+    A second build of the same release waits until the first one ends.
+    """
+    with _errors(str(release_dir)):
+        release_dir.mkdir(parents=True, exist_ok=True)
+        fd = os.open(release_dir, os.O_RDONLY)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            _log(f"waiting for another build in {release_dir} to finish")
+            fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
+
+
+@contextlib.contextmanager
 def _sums_rewritten(settings: Settings) -> Generator[None]:
     """Remove `SHA256SUMS` before a build step, and write it again when the step ends.
 
@@ -85,14 +109,17 @@ def _sums_rewritten(settings: Settings) -> Generator[None]:
     also those of earlier steps.
     A step that fails can leave some output files new and others old,
     so it leaves no `SHA256SUMS` rather than one that may be wrong.
+    The step holds the release directory's lock from the removal to the new file,
+    so that two builds cannot write their outputs and lists in turns.
     """
-    with _errors(checksums.SUMS_NAME):
-        checksums.remove_sums(settings.release_dir)
-    yield
-    with _errors(checksums.SUMS_NAME):
-        path = checksums.write_sums(settings.release_dir, settings.release)
-    if path is not None:
-        _log(f"wrote {path}")
+    with _release_locked(settings.release_dir):
+        with _errors(checksums.SUMS_NAME):
+            checksums.remove_sums(settings.release_dir)
+        yield
+        with _errors(checksums.SUMS_NAME):
+            path = checksums.write_sums(settings.release_dir, settings.release)
+        if path is not None:
+            _log(f"wrote {path}")
 
 
 def _sources(settings: Settings, region: Region) -> tuple[Path, Path]:

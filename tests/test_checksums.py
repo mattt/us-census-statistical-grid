@@ -1,6 +1,8 @@
 import hashlib
 import shutil
 import subprocess
+import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -194,6 +196,41 @@ def test_a_failed_build_step_leaves_no_file(release_dir):
         (release_dir / "grid_2026-11_as.parquet").write_bytes(b"half rebuilt")
         raise pipeline.PipelineError("the step failed")
     assert not (release_dir / SUMS_NAME).exists()
+
+
+def test_a_second_build_step_waits_for_the_first(release_dir, capsys):
+    """A build step that finds the lock held waits, and keeps the other step's list intact."""
+    settings = _settings(release_dir)
+    first_inside = threading.Event()
+    first_may_end = threading.Event()
+
+    def first_step():
+        with pipeline._sums_rewritten(settings):
+            first_inside.set()
+            first_may_end.wait(timeout=10)
+            (release_dir / "grid_2026-11_ak.parquet").write_bytes(b"first")
+
+    def second_step():
+        with pipeline._sums_rewritten(settings):
+            (release_dir / "grid_2026-11_prusvi.parquet").write_bytes(b"second")
+
+    first = threading.Thread(target=first_step)
+    first.start()
+    assert first_inside.wait(timeout=10)
+    second = threading.Thread(target=second_step)
+    second.start()
+    deadline = time.monotonic() + 10
+    while "waiting for another build" not in capsys.readouterr().err:
+        assert time.monotonic() < deadline, "the second step did not wait"
+        time.sleep(0.01)
+    assert not (release_dir / "grid_2026-11_prusvi.parquet").exists()
+    first_may_end.set()
+    first.join(timeout=10)
+    second.join(timeout=10)
+    report = verify_checksums(release_dir, RELEASE)
+    assert _failed(report) == []
+    assert "grid_2026-11_prusvi.parquet: SHA-256 matches" in _passed(report)
+    assert "grid_2026-11_ak.parquet: SHA-256 matches" in _passed(report)
 
 
 def test_the_committed_file_lists_the_seven_parquet_files():
