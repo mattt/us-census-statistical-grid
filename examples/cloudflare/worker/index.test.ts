@@ -412,6 +412,18 @@ describe("R2 operations", () => {
     expect(log).toHaveBeenCalledOnce();
   });
 
+  it("answers an empty part of a multipart object with 416 (14.1.2)", async () => {
+    const upload = await env.GRID.createMultipartUpload("data/multipart");
+    await upload.complete([await upload.uploadPart(1, BYTES)]);
+    const response = await get(
+      { Range: `bytes=${SIZE}-${SIZE + 1}` },
+      "GET",
+      "https://example.com/data/multipart",
+    );
+    expect(response.status).toBe(416);
+    expect(response.headers.get("Content-Range")).toBe(`bytes */${SIZE}`);
+  });
+
   it("answers any range of an empty object with 416 (14.1.2)", async () => {
     await env.GRID.put("data/empty", new Uint8Array(0));
     for (const range of ["bytes=-1", "bytes=0-"]) {

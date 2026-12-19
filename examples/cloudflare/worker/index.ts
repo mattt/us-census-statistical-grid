@@ -108,6 +108,8 @@ async function respond(
   const served = (object.range ?? {}) as { offset?: number; length?: number };
   const { offset = 0, length = object.size } = served;
   if (length === object.size) return new Response(object.body, { headers });
+  // R2 can return an empty part of a multipart object for a range that starts at its end.
+  if (length === 0) return status(416, { "Content-Range": `bytes */${object.size}` });
   headers.set("Content-Range", `bytes ${offset}-${offset + length - 1}/${object.size}`);
   headers.set("Content-Length", String(length));
   return new Response(object.body, { status: 206, headers });
