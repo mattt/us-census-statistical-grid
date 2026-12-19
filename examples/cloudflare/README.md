@@ -285,8 +285,10 @@ what Cloudflare sends depends on its own compression settings.
 The grid's cells are squares in each region's Albers equal-area projection,
 so on this north-up Web Mercator map they look turned
 by the angle between the projection's grid north and true north.
-The page states that angle for the center of the view,
-and a button turns the map so that the grid is upright there.
+The page states the grid's angle on the screen at the center of the view,
+from that angle and the map's bearing,
+and a button turns the map so that the grid is upright there,
+or back to north up when it is.
 The angle is the one on this Web Mercator map,
 which `gridBearing` in `src/lib/grid-angle.ts` gives,
 with each region's projection parameters as the published GeoParquet files record them.
@@ -296,10 +298,11 @@ it runs from 17.6° counterclockwise at the west edge
 to 17.8° clockwise at the east edge.
 At Portland (`#10/45.52/-122.68`) it is 16.03° counterclockwise,
 which the page shows as 16°;
-as an azimuth on the ellipsoid, the west edge of the cell there, `CN_0383_0324`,
+the view's center is in `CN_0384_0324`,
+and as an azimuth on the ellipsoid, the west edge of the cell beside it, `CN_0383_0324`,
 runs 16.09° west of north.
-Where the angle is less than 0.05°, the page calls the grid upright
-and turns the button off.
+Where the angle is less than 0.05°, the grid counts as upright,
+and with north up there the button has nothing to do and is off.
 The tests compare `gridBearing` with the west edges of real cells in all six regions,
 transformed by PROJ.
 

@@ -76,30 +76,38 @@ export function gridBearing(region: Region, longitude: number, latitude: number)
   return degrees(Math.atan((Math.tan(convergence) / k ** 2) * mercator));
 }
 
-// Below this angle, the grid is upright on a north-up map, as far as the page
-// shows angles (to a tenth of a degree), and the button to turn it is off.
+// Below this angle, the grid counts as upright, as far as the page shows
+// angles (to a tenth of a degree).
 export const UPRIGHT_TOLERANCE = 0.05;
 
+/** An angle in degrees, turned into the range from -180 to 180. */
+export function turn(degrees: number): number {
+  return ((((degrees + 180) % 360) + 360) % 360) - 180;
+}
+
 /**
- * The bearing that makes the grid upright at the point, or null where no
- * region is or where north up is already upright, and the sentence that the
- * page shows for it.
+ * The bearing that makes the grid upright at the point, 0 where north up
+ * already does, or null where no region is; and the sentence that the page
+ * shows for a map at the bearing, with the grid's angle on the screen.
  */
 export function describeGridAngle(
   longitude: number,
   latitude: number,
+  bearing: number,
 ): { target: number | null; text: string } {
   const region = regionAt(longitude, latitude);
   if (region === null)
     return { target: null, text: "No grid region is at the center of the view." };
-  const bearing = gridBearing(region, longitude, latitude);
+  const grid = gridBearing(region, longitude, latitude);
+  const target = Math.abs(grid) < UPRIGHT_TOLERANCE ? 0 : grid;
+  const angle = turn(target - bearing);
   const where = `At the center of the view (${region.name}), the grid`;
-  if (Math.abs(bearing) < UPRIGHT_TOLERANCE) {
-    return { target: null, text: `${where} is upright on this north-up map.` };
+  if (Math.abs(angle) < UPRIGHT_TOLERANCE) {
+    return { target, text: `${where} is upright on the screen.` };
   }
-  const direction = bearing < 0 ? "counterclockwise" : "clockwise";
+  const direction = angle < 0 ? "counterclockwise" : "clockwise";
   return {
-    target: bearing,
-    text: `${where} is turned ${formatAngle(Math.abs(bearing))} ${direction} from north on this map.`,
+    target,
+    text: `${where} is turned ${formatAngle(Math.abs(angle))} ${direction} on the screen.`,
   };
 }

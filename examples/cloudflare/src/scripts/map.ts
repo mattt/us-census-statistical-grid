@@ -11,7 +11,7 @@ import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?url";
 import "maplibre-gl/dist/maplibre-gl.css";
 import { FetchSource, PMTiles, Protocol } from "pmtiles";
 import { formatBytes, formatCount, formatPercent } from "../lib/format.ts";
-import { describeGridAngle, UPRIGHT_TOLERANCE } from "../lib/grid-angle.ts";
+import { describeGridAngle, turn, UPRIGHT_TOLERANCE } from "../lib/grid-angle.ts";
 import { MeteredSource, type Meter } from "../lib/metered-source.ts";
 import { blockSizeAt, buildStyle, CELL_ZOOM, featureAtZoom, selectedFilter } from "../lib/style.ts";
 
@@ -109,27 +109,27 @@ map.on("zoom", () => {
   if (selectedSize !== null && blockSizeAt(map.getZoom()) !== selectedSize) select(null);
 });
 
-// The grid's angle at the center of the view, and a button that turns the map
-// so that the grid is upright there. Selecting it again turns north up.
+// The grid's angle on the screen at the center of the view, and a button that
+// is pressed while the grid is upright there. Selecting it turns the map so
+// that the grid is upright, or, when it is, back to north up.
 const gridAngle = element("grid-angle");
 const upright = element<HTMLButtonElement>("grid-upright");
 let target: number | null = null;
 
 function showGridAngle() {
   const { lng, lat } = map.getCenter();
-  const described = describeGridAngle(lng, lat);
+  const described = describeGridAngle(lng, lat, map.getBearing());
   target = described.target;
   gridAngle.textContent = described.text;
-  upright.disabled = target === null;
-  // Pressed while the map's bearing is the grid's. The target is at least
-  // UPRIGHT_TOLERANCE from north, so north up never counts as pressed.
-  const pressed = target !== null && Math.abs(map.getBearing() - target) < UPRIGHT_TOLERANCE;
+  const pressed = target !== null && Math.abs(turn(map.getBearing() - target)) < UPRIGHT_TOLERANCE;
   upright.setAttribute("aria-pressed", String(pressed));
+  // Where north up makes the grid upright, the pressed button has nothing to do.
+  upright.disabled = target === null || (pressed && target === 0);
 }
 
 upright.addEventListener("click", () => {
   const pressed = upright.getAttribute("aria-pressed") === "true";
-  map.easeTo({ bearing: pressed || target === null ? 0 : target });
+  map.easeTo({ bearing: pressed ? 0 : (target ?? 0) });
 });
 map.on("moveend", showGridAngle);
 showGridAngle();
