@@ -45,8 +45,6 @@ configs:
 
 # U.S. Census Bureau Statistical Grid: address counts
 
-> **Draft.** These files are unpublished.
-
 This dataset joins housing-unit and group-quarters address counts
 to the 1 km by 1 km cells of the
 [U.S. Census Bureau Statistical Grid](https://www.census.gov/geographies/grids.html)
@@ -92,7 +90,7 @@ DuckDB can read just the required row groups over HTTP.
 `sha256sum --check` and `shasum -a 256 --check` read `SHA256SUMS`.
 The seven Parquet files are the same bytes on every build
 from the same sources and code,
-so their checksums let you confirm a rebuild.
+so their checksums let you confirm a [rebuild](https://github.com/mattt/us-census-statistical-grid#checksums).
 The tile archive's bytes differ between builds,
 so its checksum identifies only this published build.
 
@@ -181,12 +179,12 @@ The converted files in this dataset are released under
 
 ## Build and verification
 
-`census-grid` downloads the sources, joins them with DuckDB,
+[`census-grid`](https://github.com/mattt/us-census-statistical-grid) downloads the sources, joins them with DuckDB,
 writes GeoParquet with pyarrow, and builds tiles with tippecanoe.
 The build requires a one-to-one match between cells and count rows
 and sums matching `TOTAL` in each region.
 
-Checks compare GeoParquet with the sources for row counts, joins, sums,
+[Checks](https://github.com/mattt/us-census-statistical-grid#checks) compare GeoParquet with the sources for row counts, joins, sums,
 every value, missing required values, and square sizes and positions.
 They compare the counts file with regional files row by row.
 

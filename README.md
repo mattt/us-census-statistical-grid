@@ -32,7 +32,7 @@ output/
     └── SHA256SUMS                    SHA-256 checksums of the files above
 ```
 
-[`dataset/README.md`](dataset/README.md) is a draft Hugging Face dataset card
+[`dataset/README.md`](dataset/README.md) is the Hugging Face dataset card
 for this layout.
 
 ### November 2026 release, built on 2026-12-18
@@ -383,7 +383,7 @@ Peak memory is maximum resident set size.
 `mise run demo:query` serves the release directory over local HTTP
 and reports bytes read by the Portland query.
 `mise run demo:render` draws the cells around Portland as a PNG in the cache directory.
-`mise run dataset:card` copies the draft dataset card to the output directory.
+`mise run dataset:card` copies the dataset card to the output directory.
 
 ## Checks
 

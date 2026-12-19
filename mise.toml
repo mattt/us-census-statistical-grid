@@ -72,7 +72,7 @@ description = "Run the lint, the type check, and the unit tests"
 depends = ["lint", "typecheck", "test"]
 
 [tasks."dataset:card"]
-description = "Copy the draft dataset card to the root of the output directory"
+description = "Copy the dataset card to the root of the output directory"
 run = "cp dataset/README.md \"${CENSUS_GRID_OUTPUT_DIR:-output}/README.md\""
 
 [tasks."demo:query"]
