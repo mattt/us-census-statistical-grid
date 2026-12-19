@@ -1,45 +1,42 @@
 # Census grid map on Cloudflare
 
-This example is a one-page site that maps the grid's housing-unit addresses
-from the PMTiles archive, `grid_2026-11.pmtiles`.
+This one-page site maps housing-unit addresses
+from the PMTiles archive `grid_2026-11.pmtiles`.
 The page reads only the parts of the 118 MB archive that the view needs,
 with HTTP range requests,
 and a meter beside the map counts those requests and their bytes.
-By default the page reads the archive from Hugging Face;
-deployed to Cloudflare, it reads the archive from an R2 bucket through a small Worker.
+Hugging Face serves the archive by default.
+On Cloudflare, a Worker serves it from R2.
 
-The site is [Astro](https://astro.build/) with
-[MapLibre GL JS](https://maplibre.org/) and the
-[`pmtiles`](https://github.com/protomaps/PMTiles/tree/main/js) library.
-The base map, place names, and font are files in the site itself,
-so the page calls no map service.
+The site uses [Astro](https://astro.build/),
+[MapLibre GL JS](https://maplibre.org/),
+and [`pmtiles`](https://github.com/protomaps/PMTiles/tree/main/js).
+It serves its own base map, place names, and font without a map service.
 
 ## Run locally
 
-From the repository root:
+Start in the repository root.
 
 ```sh
 mise install
 mise run example:dev
 ```
 
-Then open <http://localhost:4731/>.
-`mise install` installs Node.js 24 with the repository's other tools,
-and `example:dev` installs the packages with `npm ci` before it starts Astro.
-Press Ctrl-C to stop the server.
-This page reads the archive from Hugging Face, which answers range requests
-and allows them from any origin.
+`mise install` installs Node.js 24 with the repository's other tools.
+`example:dev` installs packages with `npm ci` before starting Astro.
 
-The archive's location is one build setting, `PUBLIC_PMTILES_URL`.
-It is a full URL, or a path on the site's own origin.
-A URL on a host other than Hugging Face also needs that host in `connect-src`
-in `public/_headers`, the site's Content Security Policy.
+Open <http://localhost:4731/>.
+Ctrl-C stops the server.
+
+Hugging Face accepts range requests from any origin.
+At build time, `PUBLIC_PMTILES_URL` takes a full URL or a same-origin path.
+Add any other archive host to the Content Security Policy's `connect-src`
+in `public/_headers`.
 
 ## Run with the Worker and a local R2 bucket
 
-To try the Cloudflare setup without an account,
-download the archive and check it against its SHA-256 checksum,
-in a directory outside the repository:
+No Cloudflare account is needed.
+Download the archive outside the repository and check its SHA-256 checksum.
 
 ```sh
 ARCHIVE="$PWD/grid_2026-11.pmtiles"
@@ -47,153 +44,145 @@ curl -L -o "$ARCHIVE" https://huggingface.co/datasets/mattt/us-census-statistica
 shasum -a 256 "$ARCHIVE"   # 0b1befc0fbf561488d682e4cdc20aedb3677c82ffc3c8c6359919d302e7807a3
 ```
 
-Then, in the same shell, from the repository:
+In the same shell, change to the repository.
 
 ```sh
 mise run example:upload:local "$ARCHIVE"
 mise run example:preview
 ```
 
-and open <http://localhost:8731/>.
-`example:upload:local` also takes a path relative to the current directory.
-It puts the archive in a bucket that Wrangler simulates
+Open <http://localhost:8731/>.
+`example:upload:local` puts the archive in Wrangler's simulated bucket
 under `examples/cloudflare/.wrangler/`.
-`example:preview` builds the site with
+Paths can be relative to the current directory.
+`example:preview` builds with
 `PUBLIC_PMTILES_URL=/data/2026-11/grid_2026-11.pmtiles`
-and serves it with `wrangler dev`, which runs the Worker in the local Workers runtime.
+and serves the site with `wrangler dev`, which runs the Worker locally.
 
 ## Deploy
 
-These steps need a Cloudflare account with R2 turned on,
-`mise exec -- npx wrangler login` once,
-and the archive from the download and checksum step above, with `ARCHIVE` set to its path.
-Run them in `examples/cloudflare`, after `mise run example:setup`.
-`mise exec --` runs Wrangler with the Node.js version that mise installs;
-Wrangler needs Node.js 22.19.0 or later.
+You need a Cloudflare account with R2 enabled
+and `ARCHIVE` set to the verified archive's path.
 
-1. Create the bucket:
+After `mise run example:setup`, work in `examples/cloudflare`.
+Log in once with `mise exec -- npx wrangler login`.
+`mise exec --` uses mise's Node.js for Wrangler, which needs 22.19.0 or later.
+
+1. Create the bucket.
 
    ```sh
    mise exec -- npx wrangler r2 bucket create census-grid --update-config=false
    ```
 
-   Without `--update-config=false`, Wrangler asks whether to add the bucket to `wrangler.jsonc`.
-   Answer no: the file already binds it as `GRID`, and the Worker reads that name.
-   To use another bucket name, change `bucket_name` in `wrangler.jsonc` as well.
+   Without `--update-config=false`, Wrangler asks to add the bucket
+   to `wrangler.jsonc`.
+   Answer no because the bucket is already bound as `GRID`.
+   For another bucket name, change `bucket_name` in `wrangler.jsonc` too.
 
-2. Upload the archive under the `data/` prefix:
+2. Upload the archive under `data/`.
 
    ```sh
    mise exec -- npx wrangler r2 object put census-grid/data/2026-11/grid_2026-11.pmtiles \
      --file "$ARCHIVE" --remote
    ```
 
-   Wrangler uploads objects up to 315 MB, and the archive is 118 MB.
-   Put a later release under its own key, such as `data/2027-05/grid_2027-05.pmtiles`,
-   rather than over this one (see below).
+   The 118 MB archive fits Wrangler's 315 MB upload limit.
 
-3. Build the site to read the archive from its own origin:
+3. Build the site for same-origin requests.
 
    ```sh
    PUBLIC_PMTILES_URL=/data/2026-11/grid_2026-11.pmtiles mise run example:build
    ```
 
-4. Deploy the Worker with the site:
+4. Deploy the Worker and site.
 
    ```sh
    mise exec -- npx wrangler deploy
    ```
 
-The site cannot hold the archive as a static asset,
-because Workers static assets accept files up to 25 MiB,
-and they answer a range request with the whole file
-([limits](https://developers.cloudflare.com/workers/platform/limits/#static-assets),
-[range requests](https://developers.cloudflare.com/workers/static-assets/billing-and-limitations/#range-requests)).
+The archive exceeds the
+[25 MiB limit for Workers static assets](https://developers.cloudflare.com/workers/platform/limits/#static-assets).
+Static assets also return the whole file for
+[range requests](https://developers.cloudflare.com/workers/static-assets/billing-and-limitations/#range-requests).
 
 ## What the Worker does
 
-`wrangler.jsonc` runs the Worker for `/data/*` only;
-Workers static assets serve the page, its scripts, the base map, and the font.
-The Worker (`worker/index.ts`) maps the path to an object key in the bucket bound as `GRID`:
-`/data/2026-11/grid_2026-11.pmtiles` reads the key `data/2026-11/grid_2026-11.pmtiles`.
-It reads no key outside `data/`, and it never lists the bucket.
+`wrangler.jsonc` runs the Worker only for `/data/*`.
+Workers static assets serve the page, scripts, base map, and font.
+For `/data/2026-11/grid_2026-11.pmtiles`, the Worker (`worker/index.ts`)
+reads the key `data/2026-11/grid_2026-11.pmtiles` in the bucket bound as `GRID`.
+It never lists the bucket or reads outside `data/`.
 
-The Worker answers a request in these steps:
+Each request takes at most two R2 Class B operations.
 
-1. **Path and method.** A path outside `data/` gets 404,
-   and a method other than `GET` and `HEAD` gets 405 with `Allow: GET, HEAD`.
-   Neither reads from R2.
-2. **Read.** A `HEAD` is one R2 `head()`.
-   A `GET` is one R2 `get()`, with the byte range from the `Range` header if it has one.
-   The unit `bytes` is matched without regard to case.
-   No `Range`, several ranges, or a malformed range reads the whole object,
-   and R2 shortens a range that ends past the object.
-   Browsers send `If-Range` when they complete a cached partial response.
-   For a strong tag in `If-Range`, R2 reads the range only if the object still has that ETag;
-   a weak tag or a date never matches, so the Worker reads the whole object.
-3. **Preconditions.** `If-Match` and `If-None-Match` give 412 or 304
-   in the order of RFC 9110, section 13.2.2, with the ETag that R2 returned.
-   The Worker evaluates them itself,
-   because R2's documentation does not say how `get()` compares weak tags or `*`.
-4. **Response.** A part of the object gets 206 with `Content-Range`,
-   and the whole object gets 200.
+- Paths outside `data/` get 404.
+  Methods other than `GET` and `HEAD` get 405 with `Allow: GET, HEAD`.
+  Neither reads R2.
+- `HEAD` takes one `head()`.
+- `GET` takes one `get()` with the byte range from `Range`, if present.
+  The unit `bytes` is case-insensitive.
+  With no `Range`, several ranges, or a malformed range,
+  `get()` reads the whole object.
+  R2 shortens ranges that end past the object.
 
-Two code paths add a second R2 operation:
+Browsers send `If-Range` to complete a cached partial response.
+With `If-Range`, R2 reads the range only for a matching strong ETag.
+Weak tags and dates never match, so the Worker reads the whole object.
+
+R2 doesn't document how `get()` compares weak tags or `*`.
+The Worker checks R2's ETag against `If-Match` (412 on failure),
+then `If-None-Match` (304 on failure), per RFC 9110, section 13.2.2.
+Partial responses get 206 with `Content-Range` and whole objects get 200.
+
+Only two cases add an operation.
 
 - **R2 rejects a ranged `get()`.**
-  One `head()` gives the object's size and ETag for the preconditions.
-  Then a range that starts past the end, or an empty suffix, gets 416
-  with `Content-Range: bytes */<size>`, and any other failure gets 503.
+  Causes include ranges past the end and storage faults.
+  One `head()` supplies the size and ETag for preconditions.
+  Then a range starting past the end or an empty suffix gets 416
+  with `Content-Range: bytes */<size>`.
+  Other failures get 503.
 - **R2 sends no body because `If-Range` names another version.**
-  After the preconditions, a second `get()` reads the whole object for 200,
-  on the condition that its ETag has not changed.
+  After the precondition checks, a second `get()` reads the whole object
+  for 200 only if the ETag hasn't changed.
 
-So a request makes at most two R2 operations, and both are Class B operations.
-The tests call the Worker's `fetch` handler with a `GRID` binding that records every call.
-They fail if a request makes a third call or a call other than `head()` and `get()`,
-and they list the exact calls for each kind of request.
-They also check that the Worker cancels every body from R2 that its response does not carry,
-such as the body behind a 304.
-The tests run against the local R2 simulation.
+In tests, `GRID` records every call from the Worker's `fetch` handler.
+The tests list the exact calls per request and fail on a third call
+or anything except `head()` and `get()`.
+They also check that the Worker cancels every unused R2 body, as for a 304.
 
 A fault before the response starts gets 503 and a log entry.
-So does a change of the object between two `get()` calls,
-because the second one reads only the version that the first one returned.
+So does a change between `get()` calls.
 A change before the `head()` that follows a rejected range
 gets the answer for the new object, such as 404 after a deletion.
-A body that fails while it streams ends the response early,
-after its status has been sent.
+A stream failure ends the response early, after the status goes out.
 
-Responses with the object, and 304,
-carry `Accept-Ranges: bytes`, the object's `ETag`,
-and `Cache-Control: public, max-age=86400`,
-so a browser reuses ranges for a day.
-The 404, 405, 412, 416, and 503 responses carry `Cache-Control: no-store`.
-Because browsers keep ranges for a day,
-put a new release under a new key, as the release in the path does,
-such as `data/2027-05/grid_2027-05.pmtiles`,
-and build the site with the new path.
-Replacing the object under the same key can leave a browser
-with ranges of the old archive.
+Responses 200, 206, and 304 carry `Accept-Ranges: bytes`, the object's `ETag`,
+and `Cache-Control: public, max-age=86400`.
+Responses 404, 405, 412, 416, and 503 carry `Cache-Control: no-store`.
 
-The Worker does not use the Cache API.
-The Cache API has no effect on a `*.workers.dev` deployment
-([R2 Cache API example](https://developers.cloudflare.com/r2/examples/cache-api/)),
-which is where a first deployment of this example runs.
+Browsers reuse ranges for a day, so overwriting a key can leave stale ranges.
+Give each release a new key, such as `data/2027-05/grid_2027-05.pmtiles`,
+and rebuild the site with that path.
+
+The Worker doesn't use the Cache API, which
+[has no effect](https://developers.cloudflare.com/r2/examples/cache-api/)
+on `*.workers.dev`, where the first deployment runs.
 [Workers Cache](https://developers.cloudflare.com/workers/cache/)
-bills every request to the Worker at the request rate,
-including requests for static assets, which are otherwise free.
+bills every Worker request at the request rate,
+including otherwise free static assets.
 Each `GET` or `HEAD` under `data/` that reaches the Worker therefore reads from R2.
 
 ## Cost
 
-These numbers come from Cloudflare's pages as read on 2026-12-19:
+The figures come from Cloudflare's
 [R2 pricing](https://developers.cloudflare.com/r2/pricing/),
 [Workers pricing](https://developers.cloudflare.com/workers/platform/pricing/),
 [Workers limits](https://developers.cloudflare.com/workers/platform/limits/),
 [static assets billing](https://developers.cloudflare.com/workers/static-assets/billing-and-limitations/),
 and [Observability pricing](https://developers.cloudflare.com/observability/pricing/),
 which took effect on 2026-12-01.
+All five pages were read on 2026-12-19.
 
 | Item                                             | Included                                                        | Beyond that                                                                                           |
 | ------------------------------------------------ | --------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
@@ -207,63 +196,55 @@ which took effect on 2026-12-01.
 | Observability ingestion, Free plan               | 0.5 GB per day                                                  | none: ingestion stops until 00:00 UTC                                                                 |
 | Observability, Paid plan                         | 50 GB of ingestion and 10 GB-month of storage per billing cycle | $0.25 per GB; $0.10 per GB-month                                                                      |
 
-All of these allowances belong to the Cloudflare account,
-and every Worker, bucket, and tool in the account uses them together.
-The numbers below are what this example's own requests can use.
+Workers, buckets, and tools share the account's allowances.
+These estimates cover only this example.
 
-Each request to the Worker makes at most two R2 Class B operations (see above).
-A `GET` makes one `get()`, a `HEAD` makes one `head()`,
-and a path outside `data/` or another method makes none.
-A `GET` takes a second operation only when R2 rejects its range,
-as for a range past the end or a storage fault,
-or when `If-Range` names an older version.
-Each range request that the map makes, for a part of the archive, takes one.
-A client can also ask for the whole 118 MB archive,
-with no `Range` header or with several ranges:
-that is one request and one operation, like a range request,
-and R2 does not charge for the bytes, because egress is free.
-The archive is 0.118 GB of storage, and its upload is a few Class A operations.
+The archive uses 0.118 GB and takes a few Class A operations to upload.
+Each map range request takes one Class B operation.
+Reading all 118 MB (no `Range` or several ranges)
+also takes one request and one operation, with free R2 egress.
 
-On the Workers Free plan, the account's Workers run at most 100,000 times a day.
-After that, Cloudflare answers `/data/*` with 429 until midnight UTC,
-so the page loads but the map draws no cells.
-For this example alone, that is about 16,000 first views a day at 6 range requests each,
-or about 9,000 visits that also zoom to a city, at 11.
-In a 31-day month, 3.1 million range requests make 3.1 million Class B operations.
-If every request needed two, they would make 6.2 million;
-both are less than the 10 million that the account includes.
-The account pays for R2 reads only if its total use goes past the included amounts.
+**Workers Free.**
+The daily limit of 100,000 Worker requests covers about 16,000 first views
+(6 range requests each) or 9,000 visits that zoom to a city (11 each).
+After that, `/data/*` gets 429 until midnight UTC.
+The page loads without grid cells.
 
-On the Paid plan, beyond the included 10 million requests and 10 million Class B operations,
-each million range requests costs $0.30 for the Worker and $0.36 for R2, or $0.66.
-That is about 91,000 visits that zoom to a city.
-If every request needed two operations, the most that the Worker makes,
-a million requests would cost $0.30 and $0.72, or $1.02.
-This leaves out CPU time, which is billed past 30 million CPU milliseconds a month
-and has not been measured on Cloudflare,
-and Workers Logs.
+In a 31-day month, 3.1 million range requests take
+3.1 million Class B operations, or 6.2 million at two per request.
+Both fall below the account's 10 million free reads.
 
-`wrangler.jsonc` keeps Workers Logs on and traces off.
-Workers Logs stores one event for each request to the Worker,
-and an error event for each 503.
-On the Free plan, ingestion stops at the daily allowance and costs nothing.
-On the Paid plan, ingestion past 50 GB in a billing cycle costs $0.25 per GB,
-and storage past 10 GB-month costs $0.10 per GB-month.
-The size of one event has not been measured.
-To turn the logs off, set `observability.enabled` to `false`.
+**Workers Paid.**
+Beyond 10 million requests and 10 million Class B operations,
+a million range requests cost $0.30 for the Worker plus $0.36 for R2, or $0.66.
+That's about 91,000 visits that zoom to a city.
+At two operations per request, the cost is $0.30 plus $0.72, or $1.02.
+
+These estimates exclude Workers Logs and CPU time.
+CPU time is billed beyond 30 million CPU milliseconds a month
+and hasn't been measured on Cloudflare.
+
+`wrangler.jsonc` enables Workers Logs and disables traces.
+Workers Logs stores one event per Worker request and an error event per 503.
+On Free, ingestion stops at the daily allowance and costs nothing.
+On Paid, ingestion beyond 50 GB per billing cycle costs $0.25 per GB,
+and storage beyond 10 GB-month costs $0.10 per GB-month.
+Event size hasn't been measured.
+Set `observability.enabled` to `false` to disable logs.
 
 ## Measurements
 
-On 2026-12-19, headless Chrome at 1280 by 800 pixels opened the page with an empty cache,
-waited for the map to settle, and then moved to Portland, Oregon (`#10/45.52/-122.68`).
-The meter counts reads of the archive, each a part that the map asked for,
-and the bytes that those reads returned to the map.
+On 2026-12-19, headless Chrome (1280 by 800 pixels) opened the page
+with an empty cache, waited for the map to settle,
+then moved to Portland, Oregon (`#10/45.52/-122.68`).
+
+The meter counts archive reads, including cache hits,
+and bytes returned to the map.
+Failed or cancelled reads count without bytes.
 With an empty cache and no failed reads, a read is one 206 response.
-In every run with the Worker, the meter's numbers matched Chrome's own count
-of 206 responses and their bytes.
-In every run with Hugging Face, the meter's reads matched Chrome's count of redirects.
-A read that the browser answers from its cache also counts,
-and a read that fails or is cancelled counts without bytes.
+In every Worker run, the totals matched Chrome's count of 206 responses
+and their bytes.
+With Hugging Face, reads matched Chrome's redirect count in every run.
 
 | Source                                               | View                       | Reads | Bytes returned | Share of the archive |
 | ---------------------------------------------------- | -------------------------- | ----: | -------------: | -------------------: |
@@ -272,13 +253,12 @@ and a read that fails or is cancelled counts without bytes.
 | Worker and local R2, with `mise run example:preview` | first view                 |     6 |        87.5 kB |                0.07% |
 |                                                      | after the move to Portland |    11 |         146 kB |                0.12% |
 
-The counts are totals for the visit; the bytes are 87,457 and 145,835.
-Hugging Face answers each read with a 302 to its storage and then a 206;
-the meter counts the read once.
-These runs were local, and a deployed Worker has not been measured.
+Visit totals were 87,457 bytes at first and 145,835 after the move.
+Hugging Face returns a 302 to storage followed by a 206, counted as one read.
+All runs were local.
+A deployed Worker hasn't been measured.
 
-The meter counts archive reads only.
-The page also loads files from the site itself, which the meter does not count:
+The meter excludes these files served by the site.
 
 | File                                                                  |   Bytes |    gzip |  Brotli |
 | --------------------------------------------------------------------- | ------: | ------: | ------: |
@@ -286,57 +266,58 @@ The page also loads files from the site itself, which the meter does not count:
 | `fonts/Noto Sans Regular/0-255.pbf`, for every label                  |  76,044 |  45,960 |  35,612 |
 | `fonts/Noto Sans Regular/256-511.pbf`, only for the label "Utqiaġvik" | 127,726 |  62,260 |  46,455 |
 
-The compressed sizes are from `gzip -9` and `brotli -q 11` on this computer;
-what Cloudflare sends depends on its own compression settings.
+Local compression used `gzip -9` and `brotli -q 11`.
+Cloudflare's compression settings determine what it sends.
 
 ## The grid's angle on the map
 
-The grid's cells are squares in each region's Albers equal-area projection,
-so on this north-up Web Mercator map they look turned
-by the angle between the projection's grid north and true north.
-The page states the grid's angle on the screen at the center of the view,
-from that angle and the map's bearing,
-and a button turns the map so that the grid is upright there,
-or back to north up when it is.
-The angle is the one on this Web Mercator map,
-which `gridBearing` in `src/lib/grid-angle.ts` gives,
-with each region's projection parameters as the published GeoParquet files record them.
-Over the bounding box of the contiguous United States' cell centers,
-evaluated on a lattice of 201 by 201 points over the bounds in `src/lib/regions.json`,
-it runs from 17.6° counterclockwise at the west edge
+Cells are squares in each region's Albers equal-area projection.
+On a north-up Web Mercator map, they look turned
+by the angle between grid north and true north.
+`gridBearing` in `src/lib/grid-angle.ts` computes that Web Mercator angle
+from each region's projection parameters in the published GeoParquet files.
+
+The page adjusts for map bearing to show the grid's angle on screen
+at the center of the view.
+The button turns the map to make the grid upright there or restore north up.
+Below 0.05°, the grid counts as upright.
+If north is also up, the button is disabled.
+
+On a lattice of 201 by 201 points over the bounding box of cell centers
+in the contiguous United States (`src/lib/regions.json`),
+the angle ranges from 17.6° counterclockwise at the west edge
 to 17.8° clockwise at the east edge.
-At Portland (`#10/45.52/-122.68`) it is 16.03° counterclockwise,
-which the page shows as 16°;
-the view's center is in `CN_0384_0324`,
-and as an azimuth on the ellipsoid, the west edge of the cell beside it, `CN_0383_0324`,
-runs 16.09° west of north.
-Where the angle is less than 0.05°, the grid counts as upright,
-and with north up there the button has nothing to do and is off.
-The tests compare `gridBearing` with the west edges of real cells in all six regions,
-transformed by PROJ.
+
+At Portland (`#10/45.52/-122.68`), the view centers on `CN_0384_0324`.
+The page rounds 16.03° counterclockwise to 16°.
+On the ellipsoid, the west edge of neighboring `CN_0383_0324`
+has an azimuth of 16.09° west of north.
+Tests compare `gridBearing` with the west edges of real cells
+in all six regions, transformed by PROJ.
 
 ## Generated files
 
-- `src/lib/regions.json` and `src/lib/grid-cells.json` come from `scripts/regions.py`,
-  which reads the published GeoParquet files with DuckDB.
-  Run it from the repository root with `uv run python examples/cloudflare/scripts/regions.py`.
-- `public/basemap.json` comes from `scripts/basemap.ts`
-  and [Natural Earth 5.1.2](https://github.com/nvkelso/natural-earth-vector/tree/v5.1.2/geojson).
-  The script's header lists the five files that it reads.
-- The glyph files are Noto Sans Regular from
+- `scripts/regions.py` reads the published GeoParquet files with DuckDB
+  to write `src/lib/regions.json` and `src/lib/grid-cells.json`.
+  From the repository root, run
+  `uv run python examples/cloudflare/scripts/regions.py`.
+- `scripts/basemap.ts` builds `public/basemap.json` from
+  [Natural Earth 5.1.2](https://github.com/nvkelso/natural-earth-vector/tree/v5.1.2/geojson).
+  Its header lists the five input files.
+- Noto Sans Regular glyphs come from
   [protomaps/basemaps-assets](https://github.com/protomaps/basemaps-assets)
   at commit `028c18f713baecad011301ff7a69acc39bcc2ae7`.
 
 ## Checks
 
-`mise run example:check` runs Oxlint, oxfmt, `astro check`, `tsc` for the Worker,
-and the Vitest tests.
-The Worker's tests run in the local Workers runtime against a simulated R2 bucket.
+`mise run example:check` runs Oxlint, oxfmt, `astro check`,
+`tsc` for the Worker, and Vitest.
+Worker tests use the local Workers runtime and a simulated R2 bucket.
 
 ## Credits
 
-The base map and place names are from [Natural Earth](https://www.naturalearthdata.com/),
-which is in the public domain.
-Noto Sans is licensed under the SIL Open Font License; see `public/fonts/OFL.txt`.
-The grid and its counts are from the U.S. Census Bureau,
-which does not endorse this map.
+The base map and place names come from
+[Natural Earth](https://www.naturalearthdata.com/), which is in the public domain.
+The SIL Open Font License (`public/fonts/OFL.txt`) covers Noto Sans.
+The U.S. Census Bureau supplies the grid and counts
+and does not endorse this map.
