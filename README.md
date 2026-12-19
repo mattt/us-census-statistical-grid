@@ -62,6 +62,8 @@ Each build writes `SHA256SUMS` in the release directory,
 with the SHA-256 checksum of every output file there.
 `sha256sum --check` and `shasum -a 256 --check` read it,
 and `census-grid verify checksums` checks the files against it.
+A second build of the same release waits until the first one ends,
+so that each `SHA256SUMS` lists every output file.
 
 The seven Parquet files are the same bytes on every build
 from the same sources, code, and dependency versions in `uv.lock`,
