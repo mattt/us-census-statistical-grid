@@ -19,6 +19,7 @@ from platformdirs import user_cache_path
 from census_grid import __version__
 from census_grid.regions import Region
 from census_grid.release import Release
+from census_grid.units import format_size
 
 BASE_URL = "https://www2.census.gov/geo/grids"
 CACHE_DIR_ENV = "CENSUS_GRID_CACHE_DIR"
@@ -121,7 +122,7 @@ def ensure_downloaded(source: Source) -> Path:
         part_path.unlink(missing_ok=True)
         raise
     _write_atomically(source.manifest, json.dumps({"url": source.url, "size": expected}) + "\n")
-    _log(f"saved {source.path} ({expected:,} bytes)")
+    _log(f"saved {source.path} ({format_size(expected)})")
     return source.path
 
 

@@ -40,6 +40,7 @@ from census_grid.grid import (
 from census_grid.parquet import InputError, check_region_metadata, read_metadata
 from census_grid.regions import REGIONS, Region
 from census_grid.release import Release
+from census_grid.units import format_size
 
 LAYER = "grid"
 TILES_METADATA_KEY = "census_grid"
@@ -287,7 +288,7 @@ def build_tiles(
         geojson_bytes = geojson.stat().st_size
         with geojson.open("rb") as f:
             features = sum(1 for _ in f)
-        _log(f"wrote {features:,} features ({geojson_bytes:,} bytes); running tippecanoe")
+        _log(f"wrote {features:,} features ({format_size(geojson_bytes)}); running tippecanoe")
 
         names = ", ".join(s.region.alias for s in sources)
         description = (

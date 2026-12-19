@@ -42,6 +42,7 @@ from census_grid.parquet import (
 from census_grid.regions import REGIONS, Region
 from census_grid.release import Release
 from census_grid.tiles import LAYER, TILES_METADATA_KEY, RegionFile, TileSettings
+from census_grid.units import format_size
 
 GEOMETRY_TOLERANCE_M = 1e-6
 """How far a cell corner may be from the 1 km grid position, in meters."""
@@ -458,7 +459,7 @@ def _check_metadata(report: Report, path: Path, projjson: dict[str, Any]) -> Non
     report.check(codecs == {"ZSTD"}, f"compression: {', '.join(sorted(codecs))}")
     report.note(
         f"{metadata.num_row_groups} row groups of up to {max(sizes):,} rows; "
-        f"{path.stat().st_size:,} bytes"
+        f"{format_size(path.stat().st_size)}"
     )
 
 

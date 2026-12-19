@@ -29,6 +29,22 @@ import duckdb
 PORTLAND = (-122.80, 45.43, -122.50, 45.62)
 
 
+def format_size(size: int) -> str:
+    """Format a size as `census_grid.units.format_size` does.
+
+    The script runs without the package, so it repeats the function.
+    """
+    if size < 1000:
+        return f"{size} B"
+    value = float(size)
+    for unit in ("kB", "MB", "GB", "TB"):
+        value /= 1000
+        digits = 0 if value >= 99.95 else 1 if value >= 9.995 else 2
+        if round(value, digits) < 1000 or unit == "TB":
+            return f"{value:.{digits}f} {unit}"
+    raise AssertionError("unreachable")
+
+
 class Stats:
     def __init__(self) -> None:
         self.lock = threading.Lock()
@@ -157,7 +173,7 @@ def main() -> int:
         f"{group_quarters:,} group-quarters addresses"
     )
     print(
-        f"read: {stats.bytes:,} bytes ({stats.bytes / size:.2%} of {size:,} bytes) "
+        f"read: {format_size(stats.bytes)} ({stats.bytes / size:.2%} of {format_size(size)}) "
         f"in {stats.range_gets} range GET requests and {stats.full_gets} other GET requests; "
         f"{stats.heads} HEAD requests"
     )
