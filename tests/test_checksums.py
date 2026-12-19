@@ -7,9 +7,13 @@ import pytest
 from conftest import GRID_YEAR, RELEASE
 
 from census_grid import pipeline
-from census_grid.checksums import SUMS_NAME, write_sums
+from census_grid.checksums import SUMS_NAME, parse_sums, write_sums
 from census_grid.cli import EXIT_CHECK_FAILED, EXIT_OK, main
+from census_grid.parquet import counts_parquet_name, region_parquet_name
+from census_grid.regions import REGIONS
 from census_grid.verify import verify_checksums
+
+COMMITTED = Path(__file__).parents[1] / "checksums" / "2026-11-parquet.sha256"
 
 
 @pytest.fixture
@@ -119,3 +123,9 @@ def test_a_failed_build_step_leaves_no_file(release_dir):
         (release_dir / "grid_2026-11_as.parquet").write_bytes(b"half rebuilt")
         raise pipeline.PipelineError("the step failed")
     assert not (release_dir / SUMS_NAME).exists()
+
+
+def test_the_committed_file_lists_the_seven_parquet_files():
+    names = [name for _, name in parse_sums(COMMITTED.read_text())]
+    expected = [region_parquet_name(RELEASE, r) for r in REGIONS] + [counts_parquet_name(RELEASE)]
+    assert sorted(names) == sorted(expected)

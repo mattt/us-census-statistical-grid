@@ -26,7 +26,8 @@ output/
     ├── grid_2026-11_himoi.parquet    Hawaii and Midway Atoll
     ├── grid_2026-11_prusvi.parquet   Puerto Rico and the U.S. Virgin Islands
     ├── grid_2026-11_counts.parquet   all regions, without polygons
-    └── grid_2026-11.pmtiles          all regions
+    ├── grid_2026-11.pmtiles          all regions
+    └── SHA256SUMS                    SHA-256 checksums of the files above
 ```
 
 [`dataset/README.md`](dataset/README.md) is a draft Hugging Face dataset card
@@ -49,9 +50,28 @@ tippecanoe takes 4,430,697 cells and blocks as input.
 Copying each feature into every tile it touches gives
 8,292,438 records in 15,364 tiles.
 
-With the same code and sources, Parquet files match byte for byte.
-Each tile keeps the same features, but their order can change between builds,
-so the compressed bytes and archive size can differ.
+### Checksums
+
+Each build writes `SHA256SUMS` in the release directory,
+with the SHA-256 checksum of every output file there.
+`sha256sum --check` and `shasum -a 256 --check` read it,
+and `census-grid verify checksums` checks the files against it.
+
+The seven Parquet files are the same bytes on every build
+from the same sources and code,
+so their checksums let you confirm a rebuild.
+The tile archive keeps the same features in each tile,
+but their order can change between builds,
+so its bytes differ and its checksum identifies only one published build.
+
+[`checksums/2026-11-parquet.sha256`](checksums/2026-11-parquet.sha256)
+holds the checksums of the November 2026 Parquet files, without the archive.
+To check a rebuild against it, run this from the repository:
+
+```sh
+cd output/2026-11
+shasum -a 256 --check ../../checksums/2026-11-parquet.sha256
+```
 
 ## Example queries
 
@@ -284,7 +304,7 @@ uv installs dependencies from `uv.lock`.
 
 ```sh
 mise run build     # download, GeoParquet, counts file, PMTiles
-mise run verify    # check the outputs against the source files
+mise run verify    # check the outputs against SHA256SUMS and the source files
 ```
 
 ### One region

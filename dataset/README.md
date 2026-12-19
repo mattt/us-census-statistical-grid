@@ -67,7 +67,8 @@ Each release has a `YYYY-MM` directory and a `release_YYYY_MM` split.
 ├── grid_2026-11_gucnmi.parquet   Guam and the Northern Mariana Islands
 ├── grid_2026-11_himoi.parquet    Hawaii and Midway Atoll
 ├── grid_2026-11_prusvi.parquet   Puerto Rico and the U.S. Virgin Islands
-└── grid_2026-11.pmtiles          vector tiles of all regions
+├── grid_2026-11.pmtiles          vector tiles of all regions
+└── SHA256SUMS                    SHA-256 checksums of the files above
 ```
 
 | Config | Region | Cells | Housing-unit addresses | Group-quarters addresses |
@@ -87,6 +88,13 @@ counts = load_dataset("mattt/us-census-statistical-grid", "counts", split="relea
 ```
 
 DuckDB can read just the required row groups over HTTP.
+
+`sha256sum --check` and `shasum -a 256 --check` read `SHA256SUMS`.
+The seven Parquet files are the same bytes on every build
+from the same sources and code,
+so their checksums let you confirm a rebuild.
+The tile archive's bytes differ between builds,
+so its checksum identifies only this published build.
 
 ## Schema
 
