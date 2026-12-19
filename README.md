@@ -475,3 +475,6 @@ Source: U.S. Census Bureau, Statistical Grid, 2026 grid spatial files and
 Address Count Listing Files, November 2026 release,
 <https://www.census.gov/geographies/grids.html>.
 The U.S. Census Bureau does not endorse these outputs or this pipeline.
+The code is under the MIT license, in [`LICENSE`](LICENSE),
+and the dataset files are released under
+[CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/).

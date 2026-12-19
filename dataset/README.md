@@ -1,7 +1,6 @@
 ---
 pretty_name: U.S. Census Bureau Statistical Grid, address counts
-# The license is open. Choose it before publishing.
-license:
+license: cc0-1.0
 language:
   - en
 tags:
@@ -70,6 +69,12 @@ The files were downloaded on 2026-12-18.
 The Census Bureau releases address counts twice a year,
 from the July and November benchmarks of its Master Address File.
 Each release here is a directory named `YYYY-MM` and a split named `release_YYYY_MM`.
+
+## License
+
+The source data is a work of the U.S. Census Bureau, a United States government agency.
+The converted files in this dataset are released under
+[CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/).
 
 ## Files
 
