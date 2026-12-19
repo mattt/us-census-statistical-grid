@@ -116,52 +116,52 @@ It reads no key outside `data/`, and it never lists the bucket.
 
 The Worker answers a request in these steps:
 
-1. **Path.** A path outside `data/` gets 404.
-2. **Method.** A method other than `GET` and `HEAD` gets 405 with `Allow: GET, HEAD`.
-3. **Read.** A `HEAD` request is one R2 `head()`.
-   A `GET` request is one R2 `get()`, with the byte range from the `Range` header if there is one,
-   or 404 for a missing object.
-   R2 shortens a range that ends past the object.
+1. **Path and method.** A path outside `data/` gets 404,
+   and a method other than `GET` and `HEAD` gets 405 with `Allow: GET, HEAD`.
+   Neither reads from R2.
+2. **Read.** A `HEAD` is one R2 `head()`.
+   A `GET` is one R2 `get()`, with the byte range from the `Range` header if it has one.
    The unit `bytes` is matched without regard to case.
-   No `Range`, several ranges, or a malformed range reads the whole object.
-4. **Preconditions.** `If-Match` and `If-None-Match` compare the request's tags
-   with the ETag that R2 returned, for 412 and 304,
-   in the order of RFC 9110, section 13.2.2.
+   No `Range`, several ranges, or a malformed range reads the whole object,
+   and R2 shortens a range that ends past the object.
+   Browsers send `If-Range` when they complete a cached partial response.
+   For a strong tag in `If-Range`, R2 reads the range only if the object still has that ETag;
+   a weak tag or a date never matches, so the Worker reads the whole object.
+3. **Preconditions.** `If-Match` and `If-None-Match` give 412 or 304
+   in the order of RFC 9110, section 13.2.2, with the ETag that R2 returned.
    The Worker evaluates them itself,
-   because R2's documentation does not say how `get()` compares weak tags or `*`,
-   and a 304 or 412 cancels the body that R2 has started to send.
-5. **Response.** A part of the object gets 206 with `Content-Range`,
+   because R2's documentation does not say how `get()` compares weak tags or `*`.
+4. **Response.** A part of the object gets 206 with `Content-Range`,
    and the whole object gets 200.
 
-Two kinds of request need a second R2 operation:
+Two code paths add a second R2 operation:
 
-- **A range that starts past the end.**
-  R2's `get()` fails, and one `head()` gives the size
-  for 416 with `Content-Range: bytes */<size>`.
-- **An `If-Range` that names an older version.**
-  Browsers send `If-Range` when they complete a cached partial response.
-  The first `get()` passes the tag to R2 as a condition,
-  so for an outdated tag R2 returns the metadata without the body,
-  and a second `get()` reads the whole object for a 200.
-  A weak tag or a date in `If-Range` can never match,
-  so the Worker reads the whole object with one `get()`.
+- **R2 rejects a ranged `get()`.**
+  One `head()` gives the object's size and ETag for the preconditions.
+  Then a range that starts past the end, or an empty suffix, gets 416
+  with `Content-Range: bytes */<size>`, and any other failure gets 503.
+- **R2 sends no body because `If-Range` names another version.**
+  After the preconditions, a second `get()` reads the whole object for 200,
+  on the condition that its ETag has not changed.
 
 So a request makes at most two R2 operations, and both are Class B operations.
-The tests send every request through a bucket that records its calls.
-They fail if any request makes a third call or a call other than `head()` and `get()`,
+The tests call the Worker's `fetch` handler with a `GRID` binding that records every call.
+They fail if a request makes a third call or a call other than `head()` and `get()`,
 and they list the exact calls for each kind of request.
-If R2 fails, or the object changes between two operations,
-the Worker answers 503 and logs the error;
-the second `get()` reads only the version whose ETag the first one returned.
-The tests use the local R2 simulation, which agreed with RFC 9110
-for `If-Match` and `If-None-Match` with strong and weak tags and `*`,
-but the Worker does not depend on that.
+They also check that the Worker cancels every body from R2 that its response does not carry,
+such as the body behind a 304.
+The tests run against the local R2 simulation.
 
-Responses with the object, and 304 and 412,
+A fault before the response starts gets 503 and a log entry,
+also when the object changes between two operations.
+A body that fails while it streams ends the response early,
+after its status has been sent.
+
+Responses with the object, and 304,
 carry `Accept-Ranges: bytes`, the object's `ETag`,
 and `Cache-Control: public, max-age=86400`,
 so a browser reuses ranges for a day.
-The 404, 405, 416, and 503 responses carry `Cache-Control: no-store`.
+The 404, 405, 412, 416, and 503 responses carry `Cache-Control: no-store`.
 Because browsers keep ranges for a day,
 put a new release under a new key, as the release in the path does,
 such as `data/2027-05/grid_2027-05.pmtiles`,
@@ -205,10 +205,12 @@ and every Worker, bucket, and tool in the account uses them together.
 The numbers below are what this example's own requests can use.
 
 Each request to the Worker makes at most two R2 Class B operations (see above).
-A range request that the map makes, answered with 206, uses one,
-and so do a 200, a `HEAD`, a 304 or 412, and a missing object.
-A range that starts past the end (416) and an `If-Range` with an outdated tag use two.
-A path outside `data/` or another method uses none.
+A `GET` makes one `get()`, a `HEAD` makes one `head()`,
+and a path outside `data/` or another method makes none.
+A `GET` takes a second operation only when R2 rejects its range,
+as for a range past the end or a storage fault,
+or when `If-Range` names an older version.
+Each range request that the map makes takes one.
 A client can also ask for the whole 118 MB archive,
 with no `Range` header or with several ranges:
 that is one request and one operation, like a range request,

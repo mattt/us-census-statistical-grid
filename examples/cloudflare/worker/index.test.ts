@@ -1,11 +1,12 @@
 // Runs in the Workers runtime with a local R2 bucket (vitest.config.ts).
-// Each test sends requests through serve() with a bucket that records every
-// call, and afterEach checks the Worker's limit: at most two R2 operations,
-// head() and get(), for any request.
+// Each test calls the Worker's fetch handler with a GRID binding that records
+// every call and every body that R2 sends. afterEach checks the Worker's limit,
+// at most two R2 operations, head() and get(), for any request, and each
+// request checks that the bodies the response does not carry were cancelled.
 // R2's own range and onlyIf behavior here is the local simulation's.
 import { env, exports } from "cloudflare:workers";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { evaluatePreconditions, ifRangeMatches, objectKey, parseRange, serve } from "./index.ts";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import worker, { evaluatePreconditions, ifRangeMatches, objectKey, parseRange } from "./index.ts";
 
 const KEY = "data/2026-11/test.pmtiles";
 const URL = `https://example.com/${KEY}`;
@@ -27,6 +28,7 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
+  vi.restoreAllMocks();
   for (const calls of requests) {
     expect(calls.length).toBeLessThanOrEqual(2);
     for (const call of calls) expect(["head", "get"]).toContain(call);
@@ -35,25 +37,52 @@ afterEach(() => {
 
 type Fault = (bucket: R2Bucket, ...args: unknown[]) => unknown;
 
-/** The test bucket, with each call recorded and some methods replaced. */
-function recorded(calls: string[], faults: Record<string, Fault>): R2Bucket {
+/**
+ * The test bucket, with each call recorded and some methods replaced. Each
+ * body that get() returns goes into bodies, and its cancel() into cancelled.
+ */
+function recorded(
+  calls: string[],
+  faults: Record<string, Fault>,
+  bodies: ReadableStream[],
+  cancelled: Set<ReadableStream>,
+): R2Bucket {
   return new Proxy(env.GRID, {
     get(target, name) {
       const value = Reflect.get(target, name);
       if (typeof value !== "function") return value;
-      return (...args: unknown[]) => {
+      return async (...args: unknown[]) => {
         calls.push(String(name));
         const fault = faults[String(name)];
-        return fault ? fault(target, ...args) : value.apply(target, args);
+        const result = await (fault ? fault(target, ...args) : value.apply(target, args));
+        if (result && typeof result === "object" && "body" in result) {
+          const body = result.body as ReadableStream;
+          const cancel = body.cancel.bind(body);
+          body.cancel = (reason) => (cancelled.add(body), cancel(reason));
+          bodies.push(body);
+        }
+        return result;
       };
     },
   });
 }
 
-function get(headers: HeadersInit = {}, method = "GET", url = URL, faults = {}) {
+async function get(headers: HeadersInit = {}, method = "GET", url = URL, faults = {}) {
   const calls: string[] = [];
+  const bodies: ReadableStream[] = [];
+  const cancelled = new Set<ReadableStream>();
   requests.push(calls);
-  return serve(new Request(url, { method, headers }), recorded(calls, faults));
+  const grid = recorded(calls, faults, bodies, cancelled);
+  const response = await worker.fetch(new Request(url, { method, headers }), {
+    ...env,
+    GRID: grid,
+  });
+  for (const body of bodies) {
+    expect(cancelled.has(body), "a body that the response does not carry is cancelled").toBe(
+      body !== response.body,
+    );
+  }
+  return response;
 }
 
 async function bytes(response: Response) {
@@ -225,7 +254,7 @@ describe("preconditions (RFC 9110, section 13.2.2)", () => {
   it("answers a different If-Match with 412", async () => {
     const response = await get({ "If-Match": '"other"', Range: "bytes=0-9" });
     expect(response.status).toBe(412);
-    expect(response.headers.get("ETag")).toBe(etag);
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
   });
 
   it("returns the range for a matching If-Match", async () => {
@@ -269,6 +298,23 @@ describe("R2 operations", () => {
     ["HEAD", { Range: "bytes=0-9" }, "HEAD", URL, 200, ["head"]],
     ["304 on HEAD", { "If-None-Match": "<etag>" }, "HEAD", URL, 304, ["head"]],
     ["416", { Range: `bytes=${SIZE}-` }, "GET", URL, 416, ["get", "head"]],
+    ["416 for an empty suffix", { Range: "bytes=-0" }, "GET", URL, 416, ["get", "head"]],
+    [
+      "304 for a range past the end",
+      { Range: `bytes=${SIZE}-`, "If-None-Match": "<etag>" },
+      "GET",
+      URL,
+      304,
+      ["get", "head"],
+    ],
+    [
+      "304 for an outdated If-Range",
+      { Range: "bytes=0-9", "If-Range": '"old"', "If-None-Match": "<etag>" },
+      "GET",
+      URL,
+      304,
+      ["get"],
+    ],
     [
       "200 for an outdated If-Range",
       { Range: "bytes=0-9", "If-Range": '"old"' },
@@ -290,7 +336,8 @@ describe("R2 operations", () => {
     await response.body?.cancel();
   });
 
-  it("answers a storage fault with an uncached 503", async () => {
+  it("answers a storage fault with an uncached 503, and logs it", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
     const fail = () => Promise.reject(new Error("R2 is unavailable"));
     for (const [headers, method, faults] of [
       [{ Range: "bytes=0-9" }, "GET", { get: fail }],
@@ -301,6 +348,15 @@ describe("R2 operations", () => {
       expect(response.status).toBe(503);
       expect(response.headers.get("Cache-Control")).toBe("no-store");
     }
+    expect(log).toHaveBeenCalledTimes(3);
+  });
+
+  it("cancels the body when the response fails after get()", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    await env.GRID.put("data/bad.json", "{}", { httpMetadata: { contentType: "a\nb" } });
+    const response = await get({}, "GET", "https://example.com/data/bad.json");
+    expect(response.status).toBe(503);
+    expect(log).toHaveBeenCalledOnce();
   });
 
   it("answers with 503 when the object changes before the second get()", async () => {
@@ -310,11 +366,13 @@ describe("R2 operations", () => {
       first = false;
       return bucket.get(key as string, options as R2GetOptions);
     };
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
     const response = await get({ Range: "bytes=0-9", "If-Range": '"old"' }, "GET", URL, {
       get: replaceLater,
     });
     expect(response.status).toBe(503);
     expect(response.headers.get("Cache-Control")).toBe("no-store");
+    expect(log).toHaveBeenCalledOnce();
   });
 
   it("checks If-Range itself, even if R2 returns a body for another tag", async () => {
@@ -335,12 +393,28 @@ describe("R2 operations", () => {
       await bucket.put(KEY, new Uint8Array(SIZE * 2));
       return bucket.head(key as string);
     };
+    vi.spyOn(console, "error").mockImplementation(() => {});
     const response = await get({ Range: `bytes=${SIZE}-` }, "GET", URL, { head: grow });
     expect(response.status).toBe(503);
+  });
+
+  it("answers any range of an empty object with 416 (14.1.2)", async () => {
+    await env.GRID.put("data/empty", new Uint8Array(0));
+    for (const range of ["bytes=-1", "bytes=0-"]) {
+      const response = await get({ Range: range }, "GET", "https://example.com/data/empty");
+      expect(response.status, range).toBe(416);
+      expect(response.headers.get("Content-Range")).toBe("bytes */0");
+    }
   });
 });
 
 describe("keys and methods", () => {
+  it("answers a key longer than R2 takes with 404, without a read", async () => {
+    const response = await get({}, "GET", `https://example.com/data/${"k".repeat(1020)}`);
+    expect(response.status).toBe(404);
+    expect(requests.at(-1)).toEqual([]);
+  });
+
   it("answers a missing key with 404", async () => {
     const response = await get({}, "GET", "https://example.com/data/2026-11/missing.pmtiles");
     expect(response.status).toBe(404);
@@ -435,6 +509,7 @@ describe("parseRange (RFC 9110, sections 14.1 and 14.2)", () => {
       "bytes=",
       "bytes=-",
       "bytes=5-2",
+      "bytes=9007199254740993-9007199254740992",
       "bytes=0-1,4-5",
       "items=0-1",
     ]) {
