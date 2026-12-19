@@ -89,7 +89,7 @@ DuckDB can read just the required row groups over HTTP.
 
 `sha256sum --check` and `shasum -a 256 --check` read `SHA256SUMS`.
 The seven Parquet files are the same bytes on every build
-from the same sources and code,
+from the same sources, code, and locked dependency versions,
 so their checksums let you confirm a [rebuild](https://github.com/mattt/us-census-statistical-grid#checksums).
 The tile archive's bytes differ between builds,
 so its checksum identifies only this published build.

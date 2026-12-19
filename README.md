@@ -64,7 +64,7 @@ with the SHA-256 checksum of every output file there.
 and `census-grid verify checksums` checks the files against it.
 
 The seven Parquet files are the same bytes on every build
-from the same sources and code,
+from the same sources, code, and dependency versions in `uv.lock`,
 so their checksums let you confirm a rebuild.
 The tile archive keeps the same features in each tile,
 but their order can change between builds,
