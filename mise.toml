@@ -123,17 +123,39 @@ dir = "examples/cloudflare"
 depends = ["example:setup"]
 run = "node_modules/.bin/oxfmt"
 
-[tasks."example:typecheck"]
-description = "Type check the example with astro check"
+[tasks."example:types"]
+description = "Generate the Worker's binding and runtime types from wrangler.jsonc"
 dir = "examples/cloudflare"
 depends = ["example:setup"]
-run = "node_modules/.bin/astro check"
+sources = ["wrangler.jsonc", "package-lock.json"]
+outputs = ["worker-configuration.d.ts"]
+run = "node_modules/.bin/wrangler types"
+
+[tasks."example:typecheck"]
+description = "Type check the example's site with astro check and its Worker with tsc"
+dir = "examples/cloudflare"
+depends = ["example:setup", "example:types"]
+run = ["node_modules/.bin/astro check", "node_modules/.bin/tsc --noEmit -p worker"]
 
 [tasks."example:test"]
 description = "Run the example's tests with Vitest"
 dir = "examples/cloudflare"
 depends = ["example:setup"]
 run = "node_modules/.bin/vitest run"
+
+[tasks."example:upload:local"]
+description = "Put a PMTiles archive in the local R2 bucket that example:preview reads"
+dir = "examples/cloudflare"
+depends = ["example:setup"]
+usage = 'arg "<file>" help="Path to grid_2026-11.pmtiles"'
+run = 'node_modules/.bin/wrangler r2 object put census-grid/data/2026-11/grid_2026-11.pmtiles --local --file "${usage_file?}"'
+
+[tasks."example:preview"]
+description = "Build the site to read the archive from /data/ and serve it with the Worker on http://localhost:8731/"
+dir = "examples/cloudflare"
+depends = ["example:setup"]
+env = { PUBLIC_PMTILES_URL = "/data/2026-11/grid_2026-11.pmtiles" }
+run = ["node_modules/.bin/astro build", "node_modules/.bin/wrangler dev"]
 
 [tasks."example:check"]
 description = "Run the example's lint, type check, and tests"

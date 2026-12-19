@@ -1,0 +1,17 @@
+// One Worker with static assets. Workers static assets serve dist/, the built
+// site, without running the Worker. The Worker in worker/index.ts runs only
+// for /data/*, which it answers from the R2 bucket bound as GRID.
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "census-grid-map",
+  "main": "worker/index.ts",
+  "compatibility_date": "2026-12-16",
+  "assets": {
+    "directory": "./dist",
+    "not_found_handling": "404-page",
+    "run_worker_first": ["/data/*"],
+  },
+  "r2_buckets": [{ "binding": "GRID", "bucket_name": "census-grid" }],
+  "observability": { "enabled": true, "traces": { "enabled": true } },
+  "dev": { "port": 8731 },
+}
