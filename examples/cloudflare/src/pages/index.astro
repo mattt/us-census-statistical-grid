@@ -26,7 +26,7 @@ import { CELL_ZOOM, CLASSES, GROUP_QUARTERS_ONLY } from "../lib/style.ts";
       <div id="map" role="region" aria-label="Map of housing-unit addresses by grid cell">
         <noscript>The map needs JavaScript.</noscript>
       </div>
-      <aside tabindex="0" aria-label="Legend, requests, and selected cell">
+      <aside tabindex="0" aria-label="Legend, archive reads, and selected cell">
         <section aria-labelledby="legend-title">
           <h2 id="legend-title">Housing-unit addresses per km²</h2>
           <ul class="legend">
@@ -57,11 +57,11 @@ import { CELL_ZOOM, CLASSES, GROUP_QUARTERS_ONLY } from "../lib/style.ts";
         </section>
 
         <section aria-labelledby="meter-title">
-          <h2 id="meter-title">Range requests this visit</h2>
+          <h2 id="meter-title">Archive reads this visit</h2>
           <dl class="meter">
-            <dt>Requests</dt>
-            <dd id="meter-requests">0</dd>
-            <dt>Received</dt>
+            <dt>Reads</dt>
+            <dd id="meter-reads">0</dd>
+            <dt>Returned</dt>
             <dd>
               <span id="meter-bytes">0 B</span> of 118&nbsp;MB
             </dd>
@@ -69,9 +69,11 @@ import { CELL_ZOOM, CLASSES, GROUP_QUARTERS_ONLY } from "../lib/style.ts";
             <dd id="meter-share">0%</dd>
           </dl>
           <p class="note">
-            Counted by the code that reads the archive from{" "}
-            <span id="archive-host">the data source</span>, including repeated reads. The base map,
-            place names, and font are files of this site, and the meter does not count them.
+            Reads are the parts of the archive that the map asked{" "}
+            <span id="archive-host">the data source</span> for, including parts that the browser had
+            in its cache. Returned counts the bytes of those parts that reached the map; a failed or
+            cancelled read adds none. The base map, place names, and font are files of this site,
+            and the meter does not count them.
           </p>
         </section>
 

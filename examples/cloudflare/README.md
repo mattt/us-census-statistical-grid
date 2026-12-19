@@ -219,18 +219,23 @@ To turn the logs off, set `observability.enabled` to `false`.
 
 On 2026-12-19, headless Chrome at 1280 by 800 pixels opened the page with an empty cache,
 waited for the map to settle, and then moved to Portland, Oregon (`#10/45.52/-122.68`).
-The meter's numbers matched Chrome's own count of 206 responses and their bytes.
+The meter counts reads of the archive, each a part that the map asked for,
+and the bytes that those reads returned to the map.
+With an empty cache and no failed reads, a read is one 206 response,
+and the meter's numbers matched Chrome's own count of 206 responses and their bytes.
+A read that the browser answers from its cache also counts,
+and a read that fails or is cancelled counts without bytes.
 
-| Source                                               | View                       | Range requests | Bytes received | Share of the archive |
-| ---------------------------------------------------- | -------------------------- | -------------: | -------------: | -------------------: |
-| Hugging Face, with `mise run example:dev`            | first view                 |              6 |        87.5 kB |                0.07% |
-|                                                      | after the move to Portland |             11 |         146 kB |                0.12% |
-| Worker and local R2, with `mise run example:preview` | first view                 |              6 |        87.5 kB |                0.07% |
-|                                                      | after the move to Portland |             11 |         146 kB |                0.12% |
+| Source                                               | View                       | Reads | Bytes returned | Share of the archive |
+| ---------------------------------------------------- | -------------------------- | ----: | -------------: | -------------------: |
+| Hugging Face, with `mise run example:dev`            | first view                 |     6 |        87.5 kB |                0.07% |
+|                                                      | after the move to Portland |    11 |         146 kB |                0.12% |
+| Worker and local R2, with `mise run example:preview` | first view                 |     6 |        87.5 kB |                0.07% |
+|                                                      | after the move to Portland |    11 |         146 kB |                0.12% |
 
 The counts are totals for the visit; the bytes are 87,457 and 145,835.
-Hugging Face answers each request with a 302 to its storage and then a 206;
-the meter counts the request once.
+Hugging Face answers each read with a 302 to its storage and then a 206;
+the meter counts the read once.
 These runs were local, and a deployed Worker has not been measured.
 
 The meter counts archive reads only.

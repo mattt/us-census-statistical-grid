@@ -24,7 +24,7 @@ setWorkerUrl(workerUrl);
 const archiveUrl = new URL(PUBLIC_PMTILES_URL, window.location.href).href;
 
 const element = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
-const meterRequests = element("meter-requests");
+const meterReads = element("meter-reads");
 const meterBytes = element("meter-bytes");
 const meterShare = element("meter-share");
 const cell = element<HTMLDListElement>("cell");
@@ -33,10 +33,10 @@ element("archive-host").textContent = new URL(archiveUrl).host;
 
 let frame = 0;
 function showMeter(meter: Meter) {
-  // Many requests can finish in one frame; draw the numbers once per frame.
+  // Many reads can finish in one frame; draw the numbers once per frame.
   cancelAnimationFrame(frame);
   frame = requestAnimationFrame(() => {
-    meterRequests.textContent = formatCount(meter.requests);
+    meterReads.textContent = formatCount(meter.reads);
     meterBytes.textContent = formatBytes(meter.bytes);
     meterShare.textContent = formatPercent(meter.bytes / ARCHIVE_BYTES);
   });
