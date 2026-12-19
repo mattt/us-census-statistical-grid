@@ -321,6 +321,21 @@ mise exec -- uv run census-grid verify tiles PRUSVI
 
 `mise exec --` provides mise's tools, such as uv, in shells where mise isn't activated.
 
+### With or without a clone
+
+In a clone, after `mise install`, run `uv run census-grid` as above.
+Without a clone, uvx runs the command from GitHub.
+The package and the command share the name `census-grid`,
+so uvx needs no command name:
+
+```sh
+uvx git+https://github.com/mattt/us-census-statistical-grid build parquet PRUSVI
+```
+
+Either way, `build tiles` needs tippecanoe and `pmtiles` on your `PATH`.
+`build parquet` downloads any sources missing from the cache,
+so `download` is optional.
+
 Commands accept region names and default to all regions.
 
 | Option | Default |
