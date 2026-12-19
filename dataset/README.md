@@ -103,7 +103,7 @@ The converted files in this dataset are released under
 ```python
 from datasets import load_dataset
 
-counts = load_dataset("<owner>/<name>", "counts", split="release_2026_11")
+counts = load_dataset("mattt/us-census-statistical-grid", "counts", split="release_2026_11")
 ```
 
 DuckDB can also query a file in place over HTTP and read only the row groups it needs.
