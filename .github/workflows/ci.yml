@@ -37,9 +37,30 @@ jobs:
           tippecanoe --version
           pmtiles version
 
-      # Installs Python and uv at the versions in mise.toml.
+      # Installs the tools at the versions in mise.toml.
       - uses: jdx/mise-action@v5
 
       # Ruff, ty, and pytest, after `uv sync --locked`, as locally.
       - name: Check
         run: mise run check
+
+  example:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # Installs Node.js at the version in mise.toml, with Python and uv.
+      - uses: jdx/mise-action@v5
+
+      # Oxlint, oxfmt, astro check, tsc, and Vitest, after `npm ci`, as locally.
+      - name: Check the Cloudflare example
+        run: mise run example:check
+
+      # The static build, with the default archive URL.
+      - name: Build the Cloudflare example
+        run: mise run example:build

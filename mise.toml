@@ -1,4 +1,5 @@
 [tools]
+node = "24"
 python = "3.14"
 uv = "0.13"
 
@@ -88,3 +89,80 @@ set -eu
 cache="$(uv run python -c 'from census_grid.sources import default_cache_dir; print(default_cache_dir())')"
 uv run --script scripts/render_area.py "${CENSUS_GRID_OUTPUT_DIR:-output}/2026-11/grid_2026-11_conus.parquet" "$cache/renders/portland-2026-11.png"
 """
+
+# The Cloudflare example in examples/cloudflare, a TypeScript site with its own packages.
+
+[tasks."example:setup"]
+description = "Install the Cloudflare example's packages from package-lock.json"
+dir = "examples/cloudflare"
+sources = ["package.json", "package-lock.json"]
+outputs = ["node_modules/.package-lock.json"]
+run = "npm ci"
+
+[tasks."example:dev"]
+description = "Run the example site on http://localhost:4731/"
+dir = "examples/cloudflare"
+depends = ["example:setup"]
+run = "node_modules/.bin/astro dev"
+
+[tasks."example:build"]
+description = "Build the example site into examples/cloudflare/dist"
+dir = "examples/cloudflare"
+depends = ["example:setup"]
+run = "node_modules/.bin/astro build"
+
+[tasks."example:lint"]
+description = "Lint the example with Oxlint and check its formatting with oxfmt"
+dir = "examples/cloudflare"
+depends = ["example:setup"]
+run = ["node_modules/.bin/oxlint", "node_modules/.bin/oxfmt --check"]
+
+[tasks."example:format"]
+description = "Format the example with oxfmt"
+dir = "examples/cloudflare"
+depends = ["example:setup"]
+run = "node_modules/.bin/oxfmt"
+
+[tasks."example:types"]
+description = "Generate the Worker's binding and runtime types from wrangler.jsonc"
+dir = "examples/cloudflare"
+depends = ["example:setup"]
+sources = ["wrangler.jsonc", "package-lock.json"]
+outputs = ["worker-configuration.d.ts"]
+run = "node_modules/.bin/wrangler types"
+
+[tasks."example:typecheck"]
+description = "Type check the example's site with astro check and its Worker with tsc"
+dir = "examples/cloudflare"
+depends = ["example:setup", "example:types"]
+run = ["node_modules/.bin/astro check", "node_modules/.bin/tsc --noEmit -p worker"]
+
+[tasks."example:test"]
+description = "Run the example's tests with Vitest"
+dir = "examples/cloudflare"
+depends = ["example:setup"]
+run = "node_modules/.bin/vitest run"
+
+[tasks."example:upload:local"]
+description = "Put a PMTiles archive in the local R2 bucket that example:preview reads"
+dir = "examples/cloudflare"
+depends = ["example:setup"]
+usage = 'arg "<file>" help="Path to grid_2026-11.pmtiles, absolute or relative to the current directory"'
+# The task runs in examples/cloudflare, so a relative path is resolved against
+# the directory where `mise run` started.
+run = '''
+file="${usage_file?}"
+case "$file" in /*) ;; *) file="$MISE_ORIGINAL_CWD/$file" ;; esac
+node_modules/.bin/wrangler r2 object put census-grid/data/2026-11/grid_2026-11.pmtiles --local --file "$file"
+'''
+
+[tasks."example:preview"]
+description = "Build the site to read the archive from /data/ and serve it with the Worker on http://localhost:8731/"
+dir = "examples/cloudflare"
+depends = ["example:setup"]
+env = { PUBLIC_PMTILES_URL = "/data/2026-11/grid_2026-11.pmtiles" }
+run = ["node_modules/.bin/astro build", "node_modules/.bin/wrangler dev"]
+
+[tasks."example:check"]
+description = "Run the example's lint, type check, and tests"
+depends = ["example:lint", "example:typecheck", "example:test"]

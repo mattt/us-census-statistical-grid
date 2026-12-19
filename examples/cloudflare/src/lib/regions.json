@@ -1,0 +1,65 @@
+[
+  {
+    "prefix": "AK",
+    "name": "Alaska",
+    "semiMajorAxis": 6378137,
+    "inverseFlattening": 298.257222101,
+    "latitudeOfOrigin": 51.1763888888889,
+    "centralMeridian": -150,
+    "standardParallels": [54.5527777777778, 68.0583333333333],
+    "bounds": [
+      [-179.236034, 51.172251, -129.966928, 71.443784],
+      [172.341613, 51.290509, 179.865737, 53.067479]
+    ]
+  },
+  {
+    "prefix": "AS",
+    "name": "American Samoa",
+    "semiMajorAxis": 6378137,
+    "inverseFlattening": 298.257222101,
+    "latitudeOfOrigin": -14.6652777777778,
+    "centralMeridian": -169.592222222222,
+    "standardParallels": [-14.0586111111111, -11.6319444444444],
+    "bounds": [[-171.144393, -14.602788, -168.104342, -10.995734]]
+  },
+  {
+    "prefix": "CN",
+    "name": "Contiguous United States",
+    "semiMajorAxis": 6378137,
+    "inverseFlattening": 298.257222101,
+    "latitudeOfOrigin": 23,
+    "centralMeridian": -96,
+    "standardParallels": [29.5, 45.5],
+    "bounds": [[-124.853151, 24.397027, -66.888219, 49.382693]]
+  },
+  {
+    "prefix": "GC",
+    "name": "Guam and the Commonwealth of the Northern Mariana Islands",
+    "semiMajorAxis": 6378137,
+    "inverseFlattening": 298.257222101,
+    "latitudeOfOrigin": 13.182335,
+    "centralMeridian": 145.358922,
+    "standardParallels": [14.4213718333333, 19.3775191666667],
+    "bounds": [[144.565041, 13.182248, 146.153653, 20.617986]]
+  },
+  {
+    "prefix": "HM",
+    "name": "Hawaii and Minor Outlying Islands (Midway Atoll)",
+    "semiMajorAxis": 6378137,
+    "inverseFlattening": 298.257222101,
+    "latitudeOfOrigin": 18.8652777777778,
+    "centralMeridian": -166.599444444444,
+    "standardParallels": [20.4738888888889, 26.9086111111111],
+    "bounds": [[-178.445122, 18.865415, -154.757159, 28.516146]]
+  },
+  {
+    "prefix": "PV",
+    "name": "Puerto Rico and the U.S. Virgin Islands",
+    "semiMajorAxis": 6378137,
+    "inverseFlattening": 298.257222101,
+    "latitudeOfOrigin": 17.623468,
+    "centralMeridian": -66.2557125,
+    "standardParallels": [17.7808903333333, 18.4105796666667],
+    "bounds": [[-67.996158, 17.621294, -64.512193, 18.565079]]
+  }
+]

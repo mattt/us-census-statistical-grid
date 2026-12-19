@@ -1,0 +1,21 @@
+// One Worker with static assets. Workers static assets serve dist/, the built
+// site, without running the Worker. The Worker in worker/index.ts runs only
+// for /data/*, which it answers from the R2 bucket bound as GRID.
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "census-grid-map",
+  "main": "worker/index.ts",
+  "compatibility_date": "2026-12-16",
+  "assets": {
+    "directory": "./dist",
+    "not_found_handling": "404-page",
+    "run_worker_first": ["/data/*"],
+  },
+  "r2_buckets": [{ "binding": "GRID", "bucket_name": "census-grid" }],
+  // Workers Logs keeps one event for each request and the Worker's R2 errors.
+  // Traces are off: they would record a span for each R2 call, which this
+  // Worker does not need, and add to the account's Observability usage
+  // (README.md, Cost).
+  "observability": { "enabled": true, "traces": { "enabled": false } },
+  "dev": { "port": 8731 },
+}

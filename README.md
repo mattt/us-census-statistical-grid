@@ -219,6 +219,11 @@ One source, URL, and layer (`grid`) serve all six regions
 as Mapbox Vector Tiles in Web Mercator at zoom levels 0 to 10.
 Regions don't overlap, so only the lowest levels mix regions in a tile.
 At level 0, one tile covers the country.
+Each cell is a square in its region's Albers projection,
+so on a north-up Web Mercator map the cells look turned,
+by up to about 18 degrees at the east and west edges of the contiguous United States;
+[`examples/cloudflare`](examples/cloudflare/README.md#the-grids-angle-on-the-map)
+says how that angle was computed.
 
 The archive's bounds span almost all longitudes,
 because the regions lie on both sides of the antimeridian,
@@ -303,7 +308,8 @@ brew bundle
 mise install
 ```
 
-mise installs Python and [uv](https://docs.astral.sh/uv/).
+mise installs Python, [uv](https://docs.astral.sh/uv/),
+and Node.js, which only the example site in `examples/cloudflare` uses.
 uv installs dependencies from `uv.lock`.
 
 ### All regions
@@ -389,6 +395,11 @@ Peak memory is maximum resident set size.
 and reports bytes read by the Portland query.
 `mise run demo:render` draws the cells around Portland as a PNG in the cache directory.
 `mise run dataset:card` copies the dataset card to the output directory.
+
+[`examples/cloudflare`](examples/cloudflare/README.md) is a one-page map of the PMTiles archive
+that reads it with range requests, from Hugging Face or from an R2 bucket through a Worker.
+`mise run example:dev` runs it on <http://localhost:4731/>,
+and its README covers deployment and cost.
 
 ## Checks
 
