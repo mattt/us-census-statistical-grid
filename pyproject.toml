@@ -3,6 +3,8 @@ name = "census-grid"
 version = "0.1.0"
 description = "Convert the U.S. Census Bureau Statistical Grid to GeoParquet and PMTiles"
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.14"
 dependencies = [
     "duckdb>=2.0.1",
