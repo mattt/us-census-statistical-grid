@@ -1,9 +1,8 @@
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
-from conftest import FIXTURES, GRID_YEAR, RELEASE
+from conftest import FIXTURES, GRID_YEAR, RELEASE, write_prusvi_gpkg
 
-from census_grid.db import quote
 from census_grid.parquet import METADATA_KEY, build_region
 from census_grid.regions import region_for_alias
 from census_grid.verify import verify_region
@@ -16,18 +15,7 @@ COUNTS = FIXTURES / "PRUSVI_Grid_ACLF_matched.txt"
 def built(con, tmp_path):
     """A GeoPackage of the 16 fixture cells, and the region file built from it."""
     gpkg = tmp_path / "cells.gpkg"
-    con.execute("SET geometry_always_xy = true")
-    con.execute(
-        f"""
-        COPY (
-            SELECT grid_id AS GRID_ID, centlat AS CENTLAT, centlon AS CENTLON,
-                   ST_GeomFromText(wkt) AS geom
-            FROM read_csv({quote(FIXTURES / "prusvi_cells.psv")}, delim = '|', header = true,
-                          all_varchar = true)
-        ) TO {quote(gpkg)} (FORMAT GDAL, DRIVER 'GPKG', SRS ?)
-        """,
-        [(FIXTURES / "prusvi_crs.json").read_text()],
-    )
+    write_prusvi_gpkg(con, gpkg)
     output = tmp_path / "region.parquet"
     build_region(con, PRUSVI, RELEASE, GRID_YEAR, gpkg, COUNTS, output, sources={})
     return gpkg, output

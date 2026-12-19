@@ -30,6 +30,22 @@ def load_cells_fixture(con: duckdb.DuckDBPyConnection, name: str, table: str = "
     )
 
 
+def write_prusvi_gpkg(con: duckdb.DuckDBPyConnection, gpkg: Path) -> None:
+    """Write a GeoPackage of the 16 PRUSVI fixture cells."""
+    con.execute("SET geometry_always_xy = true")
+    con.execute(
+        f"""
+        COPY (
+            SELECT grid_id AS GRID_ID, centlat AS CENTLAT, centlon AS CENTLON,
+                   ST_GeomFromText(wkt) AS geom
+            FROM read_csv({quote(FIXTURES / "prusvi_cells.psv")}, delim = '|', header = true,
+                          all_varchar = true)
+        ) TO {quote(gpkg)} (FORMAT GDAL, DRIVER 'GPKG', SRS ?)
+        """,
+        [(FIXTURES / "prusvi_crs.json").read_text()],
+    )
+
+
 def crs(name: str) -> dict:
     return json.loads((FIXTURES / f"{name}_crs.json").read_text())
 
