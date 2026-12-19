@@ -34,14 +34,13 @@ const color = (hex: string) => Color.parse(hex)!.toString();
 
 describe("buildStyle", () => {
   it("is a valid MapLibre style", () => {
-    const style = buildStyle(
-      "https://example.com/grid.pmtiles",
-      "https://example.com/basemap.json",
-    );
+    const style = buildStyle("https://example.com/", "https://example.org/grid.pmtiles");
     expect(validateStyleMin(style)).toEqual([]);
     expect(style.sources["grid"]).toMatchObject({
-      url: "pmtiles://https://example.com/grid.pmtiles",
+      url: "pmtiles://https://example.org/grid.pmtiles",
     });
+    expect(style.sources["basemap"]).toMatchObject({ data: "https://example.com/basemap.json" });
+    expect(style.glyphs).toBe("https://example.com/fonts/{fontstack}/{range}.pbf");
   });
 });
 

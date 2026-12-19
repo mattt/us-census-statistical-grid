@@ -1,12 +1,13 @@
-// Builds public/basemap.json, the map's land, lakes, and borders,
-// from Natural Earth 1:50m GeoJSON files (public domain).
+// Builds public/basemap.json, the map's land, lakes, borders, and place names,
+// from Natural Earth GeoJSON files (public domain).
 //
 //   node scripts/basemap.ts <directory of Natural Earth GeoJSON> public/basemap.json
 //
 // The directory must hold these files from
 // https://github.com/nvkelso/natural-earth-vector/tree/v5.1.2/geojson:
 // ne_50m_land, ne_50m_lakes, ne_50m_admin_1_states_provinces_lines,
-// and ne_50m_admin_0_boundary_lines_land, each with a .geojson extension.
+// ne_50m_admin_0_boundary_lines_land, and ne_10m_populated_places_simple,
+// each with a .geojson extension.
 
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -14,6 +15,7 @@ import { join } from "node:path";
 type Position = [number, number];
 type Box = [west: number, south: number, east: number, north: number];
 type Geometry =
+  | { type: "Point"; coordinates: Position }
   | { type: "Polygon"; coordinates: Position[][] }
   | { type: "MultiPolygon"; coordinates: Position[][][] }
   | { type: "LineString"; coordinates: Position[] }
@@ -136,6 +138,25 @@ function keepLines(features: Feature[], kind: string): Feature[] {
   return out;
 }
 
+// The United States and its territories in Natural Earth's adm0_a3 codes.
+const PLACE_COUNTRIES = new Set(["USA", "PRI", "VIR", "GUM", "MNP", "ASM"]);
+
+/** Keeps each place's name, its smallest zoom level, and its population for ranking. */
+function places(features: Feature[]): Feature[] {
+  const out: Feature[] = [];
+  for (const { properties, geometry } of features) {
+    if (geometry.type !== "Point" || !PLACE_COUNTRIES.has(String(properties.adm0_a3))) continue;
+    const { name, min_zoom, pop_max } = properties;
+    const [x, y] = geometry.coordinates;
+    out.push({
+      type: "Feature",
+      properties: { kind: "place", name, min_zoom, population: pop_max },
+      geometry: { type: "Point", coordinates: [round(x), round(y)] },
+    });
+  }
+  return out;
+}
+
 function read(directory: string, name: string): Feature[] {
   return JSON.parse(readFileSync(join(directory, `${name}.geojson`), "utf8")).features;
 }
@@ -153,11 +174,12 @@ function main([directory, output]: string[]) {
     ...clipPolygons(read(directory, "ne_50m_lakes"), "lake"),
     ...keepLines(read(directory, "ne_50m_admin_0_boundary_lines_land"), "country"),
     ...keepLines(states, "state"),
+    ...places(read(directory, "ne_10m_populated_places_simple")),
   ];
   const collection = {
     type: "FeatureCollection",
     // Natural Earth is in the public domain: https://www.naturalearthdata.com/about/terms-of-use/
-    attribution: "Natural Earth 5.1.2, 1:50m",
+    attribution: "Natural Earth 5.1.2, 1:50m and 1:10m populated places",
     features,
   };
   writeFileSync(output, `${JSON.stringify(collection)}\n`);

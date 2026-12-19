@@ -38,6 +38,9 @@ export const COLORS = {
   land: "#14161a",
   country: "#7b8494",
   state: "#4a515d",
+  // Light text on a dark halo, readable on every class.
+  label: "#ffffff",
+  labelHalo: "#000000",
   // A white line on a black one, visible on every class.
   selected: "#ffffff",
   selectedCasing: "#000000",
@@ -60,13 +63,19 @@ export function selectedFilter(gridId: string | null): FilterSpecification {
   return ["==", ["get", "grid_id"], gridId ?? ""];
 }
 
-export function buildStyle(archiveUrl: string, basemapUrl: string): StyleSpecification {
+// One open-licensed font, as SDF glyphs that the site serves itself, in
+// public/fonts. MapLibre loads a range of 256 characters only when a label
+// needs it: 0-255 for most names, and 256-511 for Utqiaġvik, Alaska.
+export const FONT = "Noto Sans Regular";
+
+export function buildStyle(siteUrl: string, archiveUrl: string): StyleSpecification {
   return {
     version: 8,
+    glyphs: `${new URL("/fonts/", siteUrl).href}{fontstack}/{range}.pbf`,
     sources: {
       basemap: {
         type: "geojson",
-        data: basemapUrl,
+        data: new URL("/basemap.json", siteUrl).href,
         attribution: '<a href="https://www.naturalearthdata.com/">Natural Earth</a>',
       },
       grid: {
@@ -112,6 +121,24 @@ export function buildStyle(archiveUrl: string, basemapUrl: string): StyleSpecifi
         source: "basemap",
         filter: ["==", ["get", "kind"], "country"],
         paint: { "line-color": COLORS.country, "line-width": 1 },
+      },
+      {
+        // Natural Earth gives each place the smallest zoom level at which to label it.
+        id: "places",
+        type: "symbol",
+        source: "basemap",
+        filter: ["all", ["==", ["get", "kind"], "place"], [">=", ["zoom"], ["get", "min_zoom"]]],
+        layout: {
+          "text-field": ["get", "name"],
+          "text-font": [FONT],
+          "text-size": 13,
+          "symbol-sort-key": ["-", ["get", "population"]],
+        },
+        paint: {
+          "text-color": COLORS.label,
+          "text-halo-color": COLORS.labelHalo,
+          "text-halo-width": 1.5,
+        },
       },
       {
         id: "selected-casing",

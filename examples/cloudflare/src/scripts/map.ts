@@ -47,7 +47,7 @@ addProtocol("pmtiles", protocol.tile);
 
 const map = new MapLibreMap({
   container: "map",
-  style: buildStyle(archiveUrl, new URL("/basemap.json", window.location.href).href),
+  style: buildStyle(window.location.href, archiveUrl),
   bounds: [-125, 24, -66, 50],
   maxZoom: 12,
   // Keep the view in the URL, such as #10/45.52/-122.68, so that a view can be shared.
