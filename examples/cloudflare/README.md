@@ -32,6 +32,8 @@ and allows them from any origin.
 
 The archive's location is one build setting, `PUBLIC_PMTILES_URL`.
 It is a full URL, or a path on the site's own origin.
+A URL on a host other than Hugging Face also needs that host in `connect-src`
+in `public/_headers`, the site's Content Security Policy.
 
 ## Run with the Worker and a local R2 bucket
 
