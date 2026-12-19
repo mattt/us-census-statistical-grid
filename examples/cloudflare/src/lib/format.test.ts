@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatBytes, formatPercent } from "./format.ts";
+import { formatAngle, formatBytes, formatPercent } from "./format.ts";
 
 describe("formatBytes", () => {
   it("uses decimal units with three significant digits", () => {
@@ -19,5 +19,12 @@ describe("formatBytes", () => {
 describe("formatPercent", () => {
   it("keeps up to two decimal places", () => {
     expect(formatPercent(87_457 / 118_097_466)).toBe("0.07%");
+  });
+});
+
+describe("formatAngle", () => {
+  it("keeps one decimal place", () => {
+    expect(formatAngle(16.0824)).toBe("16.1°");
+    expect(formatAngle(0)).toBe("0°");
   });
 });

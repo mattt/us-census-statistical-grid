@@ -9,7 +9,8 @@ import {
 import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?url";
 import "maplibre-gl/dist/maplibre-gl.css";
 import { FetchSource, PMTiles, Protocol } from "pmtiles";
-import { formatBytes, formatCount, formatPercent } from "../lib/format.ts";
+import { formatAngle, formatBytes, formatCount, formatPercent } from "../lib/format.ts";
+import { gridBearing, regionAt } from "../lib/grid-angle.ts";
 import { MeteredSource, type Meter } from "../lib/metered-source.ts";
 import { buildStyle, CELL_ZOOM, selectedFilter } from "../lib/style.ts";
 
@@ -54,7 +55,8 @@ const map = new MapLibreMap({
   hash: true,
   attributionControl: false,
 });
-map.addControl(new NavigationControl({ showCompass: false }));
+// The compass shows north and turns the map back to north when selected.
+map.addControl(new NavigationControl({ visualizePitch: false }));
 map.addControl(new AttributionControl({ compact: true }));
 
 map.on("mousemove", "grid", () => (map.getCanvas().style.cursor = "pointer"));
@@ -82,3 +84,40 @@ map.on("click", (event) => {
   cell.hidden = false;
   cellHint.hidden = true;
 });
+
+// The grid's angle at the center of the view, and a button that turns the map
+// so that the grid is upright there. Selecting it again turns north up.
+const gridAngle = element("grid-angle");
+const upright = element<HTMLButtonElement>("grid-upright");
+let target: number | null = null;
+
+function showGridAngle() {
+  const { lng, lat } = map.getCenter();
+  const region = regionAt(lng, lat);
+  target = region ? gridBearing(region, lng, lat) : null;
+  upright.disabled = target === null;
+  if (region === null || target === null) {
+    gridAngle.textContent = "No grid region is at the center of the view.";
+    return;
+  }
+  const direction = target < 0 ? "counterclockwise" : "clockwise";
+  gridAngle.textContent =
+    `At the center of the view (${region.name}), the grid is turned ` +
+    `${formatAngle(Math.abs(target))} ${direction} from north.`;
+}
+
+function showUpright() {
+  // Pressed while the map's bearing is the grid's, within a twentieth of a degree.
+  const pressed = target !== null && target !== 0 && Math.abs(map.getBearing() - target) < 0.05;
+  upright.setAttribute("aria-pressed", String(pressed));
+}
+
+upright.addEventListener("click", () => {
+  const pressed = upright.getAttribute("aria-pressed") === "true";
+  map.easeTo({ bearing: pressed || target === null ? 0 : target });
+});
+map.on("moveend", () => {
+  showGridAngle();
+  showUpright();
+});
+showGridAngle();

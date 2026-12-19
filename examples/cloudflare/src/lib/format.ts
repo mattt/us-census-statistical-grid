@@ -24,3 +24,10 @@ export function formatCount(count: number): string {
 export function formatPercent(fraction: number): string {
   return percent.format(fraction);
 }
+
+const angle = new Intl.NumberFormat("en-US", { maximumFractionDigits: 1 });
+
+/** Formats an angle in degrees with one decimal place, such as "16.1°". */
+export function formatAngle(degrees: number): string {
+  return `${angle.format(degrees)}°`;
+}
