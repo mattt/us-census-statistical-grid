@@ -114,32 +114,48 @@ The Worker (`worker/index.ts`) maps the path to an object key in the bucket boun
 `/data/2026-11/grid_2026-11.pmtiles` reads the key `data/2026-11/grid_2026-11.pmtiles`.
 It reads no key outside `data/`, and it never lists the bucket.
 
-The Worker answers each request in five steps:
+The Worker answers a request in these steps:
 
 1. **Path.** A path outside `data/` gets 404.
 2. **Method.** A method other than `GET` and `HEAD` gets 405 with `Allow: GET, HEAD`.
-3. **Metadata and preconditions.** R2's `head()` gives the object's size and ETag,
+3. **Read.** A `HEAD` request is one R2 `head()`.
+   A `GET` request is one R2 `get()`, with the byte range from the `Range` header if there is one,
    or 404 for a missing object.
-   `If-Match` and `If-None-Match` compare the request's tags with the ETag,
-   for 412 and 304, in the order of RFC 9110, section 13.2.2.
-   `HEAD` ends here.
-4. **Range.** One byte range gets 206 with `Content-Range`,
-   and a range that ends past the object is shortened.
-   A range that starts past the end gets 416 with `Content-Range: bytes */<size>`.
+   R2 shortens a range that ends past the object.
    The unit `bytes` is matched without regard to case.
-   `If-Range` keeps the range only when it names the current ETag;
-   browsers send it when they complete a cached partial response.
-   No `Range`, several ranges, a malformed range,
-   or a range that covers the whole object gets the whole object with 200.
-5. **Bytes.** R2's `get()` reads the range, or the whole object,
-   on the condition that the ETag is still the one from step 3.
+   No `Range`, several ranges, or a malformed range reads the whole object.
+4. **Preconditions.** `If-Match` and `If-None-Match` compare the request's tags
+   with the ETag that R2 returned, for 412 and 304,
+   in the order of RFC 9110, section 13.2.2.
+   The Worker evaluates them itself,
+   because R2's documentation does not say how `get()` compares weak tags or `*`,
+   and a 304 or 412 cancels the body that R2 has started to send.
+5. **Response.** A part of the object gets 206 with `Content-Range`,
+   and the whole object gets 200.
 
-So a request makes at most two R2 operations, `head()` and `get()`,
-and both are Class B operations.
-The tests send every request through a bucket that records its calls,
-and they fail if any request makes a third call or a call other than these two.
-If R2 fails, or the object changes between steps 3 and 5,
-the Worker answers 503 and logs the error.
+Two kinds of request need a second R2 operation:
+
+- **A range that starts past the end.**
+  R2's `get()` fails, and one `head()` gives the size
+  for 416 with `Content-Range: bytes */<size>`.
+- **An `If-Range` that names an older version.**
+  Browsers send `If-Range` when they complete a cached partial response.
+  The first `get()` passes the tag to R2 as a condition,
+  so for an outdated tag R2 returns the metadata without the body,
+  and a second `get()` reads the whole object for a 200.
+  A weak tag or a date in `If-Range` can never match,
+  so the Worker reads the whole object with one `get()`.
+
+So a request makes at most two R2 operations, and both are Class B operations.
+The tests send every request through a bucket that records its calls.
+They fail if any request makes a third call or a call other than `head()` and `get()`,
+and they list the exact calls for each kind of request.
+If R2 fails, or the object changes between two operations,
+the Worker answers 503 and logs the error;
+the second `get()` reads only the version whose ETag the first one returned.
+The tests use the local R2 simulation, which agreed with RFC 9110
+for `If-Match` and `If-None-Match` with strong and weak tags and `*`,
+but the Worker does not depend on that.
 
 Responses with the object, and 304 and 412,
 carry `Accept-Ranges: bytes`, the object's `ETag`,
@@ -189,12 +205,13 @@ and every Worker, bucket, and tool in the account uses them together.
 The numbers below are what this example's own requests can use.
 
 Each request to the Worker makes at most two R2 Class B operations (see above).
-A request answered with 206 or 200 uses two;
-a `HEAD`, a 304, 412, or 416, or a missing object uses one;
-a path outside `data/` or another method uses none.
+A range request that the map makes, answered with 206, uses one,
+and so do a 200, a `HEAD`, a 304 or 412, and a missing object.
+A range that starts past the end (416) and an `If-Range` with an outdated tag use two.
+A path outside `data/` or another method uses none.
 A client can also ask for the whole 118 MB archive,
 with no `Range` header or with several ranges:
-that is one request and two operations, like a range request,
+that is one request and one operation, like a range request,
 and R2 does not charge for the bytes, because egress is free.
 The archive is 0.118 GB of storage, and its upload is a few Class A operations.
 
@@ -203,13 +220,16 @@ After that, Cloudflare answers `/data/*` with 429 until midnight UTC,
 so the page loads but the map draws no cells.
 For this example alone, that is about 16,000 first views a day at 6 range requests each,
 or about 9,000 visits that also zoom to a city, at 11.
-In a 31-day month, 3.1 million requests make at most 6.2 million Class B operations,
-which is less than the 10 million that the account includes.
+In a 31-day month, 3.1 million range requests make 3.1 million Class B operations.
+If every request needed two, they would make 6.2 million;
+both are less than the 10 million that the account includes.
 The account pays for R2 reads only if its total use goes past the included amounts.
 
 On the Paid plan, beyond the included 10 million requests and 10 million Class B operations,
-each million range requests costs $0.30 for the Worker and $0.72 for R2, or $1.02.
+each million range requests costs $0.30 for the Worker and $0.36 for R2, or $0.66.
 That is about 91,000 visits that zoom to a city.
+If every request needed two operations, the most that the Worker makes,
+a million requests would cost $0.30 and $0.72, or $1.02.
 This leaves out CPU time, which is billed past 30 million CPU milliseconds a month
 and has not been measured on Cloudflare,
 and Workers Logs.

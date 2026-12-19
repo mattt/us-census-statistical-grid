@@ -2,6 +2,7 @@
 // Each test sends requests through serve() with a bucket that records every
 // call, and afterEach checks the Worker's limit: at most two R2 operations,
 // head() and get(), for any request.
+// R2's own range and onlyIf behavior here is the local simulation's.
 import { env, exports } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { evaluatePreconditions, ifRangeMatches, objectKey, parseRange, serve } from "./index.ts";
@@ -210,6 +211,12 @@ describe("preconditions (RFC 9110, section 13.2.2)", () => {
     expect((await get({ "If-None-Match": `"other", W/${etag}` })).status).toBe(304);
   });
 
+  it("matches * in If-None-Match and If-Match, and no weak tag in If-Match (13.1.1, 13.1.2)", async () => {
+    expect((await get({ "If-None-Match": "*", Range: "bytes=0-9" })).status).toBe(304);
+    expect((await get({ "If-Match": "*", Range: "bytes=0-9" })).status).toBe(206);
+    expect((await get({ "If-Match": `W/${etag}`, Range: "bytes=0-9" })).status).toBe(412);
+  });
+
   it("returns the object for another ETag", async () => {
     const response = await get({ "If-None-Match": '"other"', Range: "bytes=0-9" });
     expect(response.status).toBe(206);
@@ -236,47 +243,100 @@ describe("preconditions (RFC 9110, section 13.2.2)", () => {
 });
 
 describe("R2 operations", () => {
+  const missing = "https://example.com/data/2026-11/missing.pmtiles";
   it.each([
-    ["a missing key", {}, "GET", "https://example.com/data/2026-11/missing.pmtiles", ["head"]],
-    ["a path outside data/", {}, "GET", "https://example.com/secret.txt", []],
-    ["another method", {}, "POST", URL, []],
-    ["HEAD", { Range: "bytes=0-9" }, "HEAD", URL, ["head"]],
-    ["304", { "If-None-Match": "<etag>" }, "GET", URL, ["head"]],
-    ["416", { Range: `bytes=${SIZE}-` }, "GET", URL, ["head"]],
-    ["206", { Range: "bytes=0-9" }, "GET", URL, ["head", "get"]],
+    ["206", { Range: "bytes=0-9" }, "GET", URL, 206, ["get"]],
+    ["200 without a range", {}, "GET", URL, 200, ["get"]],
     [
-      "200 for an outdated If-Range",
-      { Range: `bytes=${SIZE}-`, "If-Range": '"old"' },
+      "206 with a matching If-Range",
+      { Range: "bytes=0-9", "If-Range": "<etag>" },
       "GET",
       URL,
-      ["head", "get"],
+      206,
+      ["get"],
     ],
-  ])("reads %s with the calls listed", async (_, headers, method, url, expected) => {
+    [
+      "200 with a weak If-Range",
+      { Range: "bytes=0-9", "If-Range": "W/<etag>" },
+      "GET",
+      URL,
+      200,
+      ["get"],
+    ],
+    ["304", { "If-None-Match": "<etag>", Range: "bytes=0-9" }, "GET", URL, 304, ["get"]],
+    ["412", { "If-Match": '"other"', Range: "bytes=0-9" }, "GET", URL, 412, ["get"]],
+    ["a missing key", { Range: "bytes=0-9" }, "GET", missing, 404, ["get"]],
+    ["HEAD", { Range: "bytes=0-9" }, "HEAD", URL, 200, ["head"]],
+    ["304 on HEAD", { "If-None-Match": "<etag>" }, "HEAD", URL, 304, ["head"]],
+    ["416", { Range: `bytes=${SIZE}-` }, "GET", URL, 416, ["get", "head"]],
+    [
+      "200 for an outdated If-Range",
+      { Range: "bytes=0-9", "If-Range": '"old"' },
+      "GET",
+      URL,
+      200,
+      ["get", "get"],
+    ],
+    ["a path outside data/", {}, "GET", "https://example.com/secret.txt", 404, []],
+    ["another method", {}, "POST", URL, 405, []],
+  ])("answers %s with the calls listed", async (_, headers, method, url, code, expected) => {
     // etag is set in beforeEach, after it.each builds its table.
     const fixed = Object.fromEntries(
       Object.entries(headers).map(([name, value]) => [name, value.replace("<etag>", etag)]),
     );
-    await get(fixed, method, url);
+    const response = await get(fixed, method, url);
+    expect(response.status).toBe(code);
     expect(requests.at(-1)).toEqual(expected);
+    await response.body?.cancel();
   });
 
   it("answers a storage fault with an uncached 503", async () => {
     const fail = () => Promise.reject(new Error("R2 is unavailable"));
-    for (const faults of [{ head: fail }, { get: fail }]) {
-      const response = await get({ Range: "bytes=0-9" }, "GET", URL, faults);
+    for (const [headers, method, faults] of [
+      [{ Range: "bytes=0-9" }, "GET", { get: fail }],
+      [{}, "HEAD", { head: fail }],
+      [{ Range: `bytes=${SIZE}-` }, "GET", { head: fail }],
+    ] as const) {
+      const response = await get(headers, method, URL, faults);
       expect(response.status).toBe(503);
       expect(response.headers.get("Cache-Control")).toBe("no-store");
     }
   });
 
-  it("answers with 503 when the object changes between head() and get()", async () => {
-    const replace: Fault = async (bucket, key, options) => {
-      await bucket.put(KEY, new Uint8Array(SIZE).fill(7));
+  it("answers with 503 when the object changes before the second get()", async () => {
+    let first = true;
+    const replaceLater: Fault = async (bucket, key, options) => {
+      if (!first) await bucket.put(KEY, new Uint8Array(SIZE).fill(7));
+      first = false;
       return bucket.get(key as string, options as R2GetOptions);
     };
-    const response = await get({ Range: "bytes=0-9" }, "GET", URL, { get: replace });
+    const response = await get({ Range: "bytes=0-9", "If-Range": '"old"' }, "GET", URL, {
+      get: replaceLater,
+    });
     expect(response.status).toBe(503);
     expect(response.headers.get("Cache-Control")).toBe("no-store");
+  });
+
+  it("checks If-Range itself, even if R2 returns a body for another tag", async () => {
+    const ignoreOnlyIf: Fault = (bucket, key, options) => {
+      const { onlyIf: _, ...rest } = options as R2GetOptions;
+      return bucket.get(key as string, rest);
+    };
+    const response = await get({ Range: "bytes=0-9", "If-Range": '"old"' }, "GET", URL, {
+      get: ignoreOnlyIf,
+    });
+    expect(response.status).toBe(200);
+    expect(await bytes(response)).toEqual(BYTES);
+    expect(requests.at(-1)).toEqual(["get", "get"]);
+  });
+
+  it("answers with 503 when the object grows before the head() for a 416", async () => {
+    const grow: Fault = async (bucket, key) => {
+      await bucket.put(KEY, new Uint8Array(SIZE * 2));
+      return bucket.head(key as string);
+    };
+    const response = await get({ Range: `bytes=${SIZE}-` }, "GET", URL, { head: grow });
+    expect(response.status).toBe(503);
   });
 });
 
@@ -347,25 +407,25 @@ describe("evaluatePreconditions (RFC 9110, section 13.2.2)", () => {
 });
 
 describe("parseRange (RFC 9110, sections 14.1 and 14.2)", () => {
-  it("resolves one byte range against the size (14.1.2)", () => {
-    expect(parseRange("bytes=0-16383", 100_000)).toEqual({ offset: 0, length: 16_384 });
-    expect(parseRange("bytes=100-", 1000)).toEqual({ offset: 100, length: 900 });
-    expect(parseRange("bytes=-10", 1000)).toEqual({ offset: 990, length: 10 });
-    expect(parseRange("bytes=990-5000", 1000)).toEqual({ offset: 990, length: 10 });
-    expect(parseRange("bytes= 5-9", 1000)).toEqual({ offset: 5, length: 5 });
+  it("reads one byte range for R2 (14.1.2)", () => {
+    expect(parseRange("bytes=0-16383")).toEqual({ offset: 0, length: 16_384 });
+    expect(parseRange("bytes=100-")).toEqual({ offset: 100 });
+    expect(parseRange("bytes=-10")).toEqual({ suffix: 10 });
+    expect(parseRange("bytes=990-5000")).toEqual({ offset: 990, length: 4011 });
+    expect(parseRange("bytes= 5-9")).toEqual({ offset: 5, length: 5 });
+    expect(parseRange("bytes=-0")).toEqual({ suffix: 0 });
   });
 
   it("matches the unit without regard to case (14.1)", () => {
-    expect(parseRange("BYTES=0-1", 1000)).toEqual({ offset: 0, length: 2 });
+    expect(parseRange("BYTES=0-1")).toEqual({ offset: 0, length: 2 });
   });
 
-  it("finds unsatisfiable ranges, also with numerals past 2^53 (14.1.2)", () => {
-    expect(parseRange("bytes=-0", 1000)).toBe("unsatisfiable");
-    expect(parseRange("bytes=1000-", 1000)).toBe("unsatisfiable");
-    expect(parseRange("bytes=18446744073709551616-18446744073709551616", 1000)).toBe(
-      "unsatisfiable",
-    );
-    expect(parseRange(`bytes=${"9".repeat(400)}-`, 1000)).toBe("unsatisfiable");
+  it("caps numerals at 2^53 - 1, so no start or end comes out smaller (14.1.2)", () => {
+    const max = Number.MAX_SAFE_INTEGER;
+    expect(parseRange("bytes=18446744073709551616-18446744073709551616")).toEqual({ offset: max });
+    expect(parseRange(`bytes=${"9".repeat(400)}-`)).toEqual({ offset: max });
+    expect(parseRange("bytes=0-18446744073709551616")).toEqual({ offset: 0 });
+    expect(parseRange("bytes=-18446744073709551616")).toEqual({ suffix: max });
   });
 
   it("returns null for the whole object or a header it ignores (14.2)", () => {
@@ -377,12 +437,8 @@ describe("parseRange (RFC 9110, sections 14.1 and 14.2)", () => {
       "bytes=5-2",
       "bytes=0-1,4-5",
       "items=0-1",
-      "bytes=0-",
-      "bytes=-1000",
-      "bytes=-1500",
-      "bytes=0-18446744073709551616",
     ]) {
-      expect(parseRange(header, 1000), String(header)).toBeNull();
+      expect(parseRange(header), String(header)).toBeNull();
     }
   });
 });
