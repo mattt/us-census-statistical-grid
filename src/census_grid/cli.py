@@ -40,13 +40,26 @@ def _region(value: str) -> Region:
         raise argparse.ArgumentTypeError(str(error)) from None
 
 
-def _common(parser: argparse.ArgumentParser, *, regions: bool = True) -> None:
+def _common(parser: argparse.ArgumentParser, *, regions: bool = True, sources: bool = True) -> None:
     parser.add_argument(
         "--release",
         type=_release,
         default=parse_release(DEFAULT_RELEASE),
         help=f"address count release, as YYYY-MM (default: {DEFAULT_RELEASE})",
     )
+    if sources:
+        _source_options(parser)
+    parser.add_argument(
+        "-o",
+        "--output-dir",
+        type=Path,
+        help=f"directory for the outputs (default: ${OUTPUT_DIR_ENV}, or ./{DEFAULT_OUTPUT_DIR})",
+    )
+    if regions:
+        parser.add_argument("regions", nargs="*", type=_region, metavar="REGION", help=REGION_HELP)
+
+
+def _source_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--grid-year",
         type=int,
@@ -58,14 +71,6 @@ def _common(parser: argparse.ArgumentParser, *, regions: bool = True) -> None:
         help=f"directory for downloads and intermediate files (default: ${CACHE_DIR_ENV}, "
         f"or {default_cache_dir()})",
     )
-    parser.add_argument(
-        "-o",
-        "--output-dir",
-        type=Path,
-        help=f"directory for the outputs (default: ${OUTPUT_DIR_ENV}, or ./{DEFAULT_OUTPUT_DIR})",
-    )
-    if regions:
-        parser.add_argument("regions", nargs="*", type=_region, metavar="REGION", help=REGION_HELP)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -76,7 +81,8 @@ def build_parser() -> argparse.ArgumentParser:
         "  census-grid download PRUSVI\n"
         "  census-grid build parquet PRUSVI\n"
         "  census-grid build tiles\n"
-        "  census-grid verify parquet --release 2026-11",
+        "  census-grid verify parquet --release 2026-11\n"
+        "  census-grid verify checksums",
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
@@ -114,6 +120,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     _common(verify_tiles)
     _tile_options(verify_tiles, note="as given to `build tiles`")
+    verify_checksums = verify_commands.add_parser(
+        "checksums",
+        help="check the release's output files against its SHA256SUMS file",
+    )
+    _common(verify_checksums, regions=False, sources=False)
     return parser
 
 
@@ -140,13 +151,13 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     from census_grid import pipeline
 
-    regions: list[Region] = args.regions or list(REGIONS)
+    regions: list[Region] = getattr(args, "regions", None) or list(REGIONS)
     # Keep the canonical region order and drop repeats.
     regions = [r for r in REGIONS if r in regions]
     settings = pipeline.Settings(
         release=args.release,
-        grid_year=args.grid_year or args.release.year,
-        cache_dir=(args.cache_dir or default_cache_dir()).expanduser(),
+        grid_year=getattr(args, "grid_year", None) or args.release.year,
+        cache_dir=(getattr(args, "cache_dir", None) or default_cache_dir()).expanduser(),
         output_dir=(
             args.output_dir or Path(os.environ.get(OUTPUT_DIR_ENV) or DEFAULT_OUTPUT_DIR)
         ).expanduser(),
@@ -169,6 +180,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                 return EXIT_OK
             case ("verify", "parquet"):
                 ok = pipeline.verify_parquet(settings, regions, validator=not args.skip_validator)
+                return EXIT_OK if ok else EXIT_CHECK_FAILED
+            case ("verify", "checksums"):
+                ok = pipeline.verify_checksums(settings)
                 return EXIT_OK if ok else EXIT_CHECK_FAILED
             case ("verify", "tiles"):
                 ok = pipeline.verify_tiles(

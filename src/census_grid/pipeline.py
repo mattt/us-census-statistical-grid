@@ -12,7 +12,7 @@ from pathlib import Path
 
 import duckdb
 
-from census_grid import parquet, tiles, verify
+from census_grid import checksums, parquet, tiles, verify
 from census_grid.db import connect
 from census_grid.regions import REGIONS, Region
 from census_grid.release import Release
@@ -77,6 +77,24 @@ def _errors(context: str = "") -> Generator[None]:
         raise PipelineError(f"{prefix}{error}") from error
 
 
+@contextlib.contextmanager
+def _sums_rewritten(settings: Settings) -> Generator[None]:
+    """Remove `SHA256SUMS` before a build step, and write it again when the step ends.
+
+    The new file lists every output file in the release directory,
+    also those of earlier steps.
+    A step that fails can leave some output files new and others old,
+    so it leaves no `SHA256SUMS` rather than one that may be wrong.
+    """
+    with _errors(checksums.SUMS_NAME):
+        checksums.remove_sums(settings.release_dir)
+    yield
+    with _errors(checksums.SUMS_NAME):
+        path = checksums.write_sums(settings.release_dir, settings.release)
+    if path is not None:
+        _log(f"wrote {path}")
+
+
 def _sources(settings: Settings, region: Region) -> tuple[Path, Path]:
     with _errors(region.alias):
         gpkg_zip = ensure_downloaded(spatial_source(settings.cache_dir, region, settings.grid_year))
@@ -91,6 +109,11 @@ def download(settings: Settings, regions: list[Region]) -> None:
 
 
 def build_parquet(settings: Settings, regions: list[Region]) -> None:
+    with _sums_rewritten(settings):
+        _build_parquet(settings, regions)
+
+
+def _build_parquet(settings: Settings, regions: list[Region]) -> None:
     con = connect(settings.work_dir / "duckdb")
     for region in regions:
         gpkg_zip, counts = _sources(settings, region)
@@ -147,7 +170,7 @@ def build_tiles(
 ) -> None:
     sources = _region_files(settings, regions)
     output = settings.tiles_file(regions)
-    with _errors(output.name):
+    with _sums_rewritten(settings), _errors(output.name):
         result = tiles.build_tiles(
             connect(settings.work_dir / "duckdb"),
             sources,
@@ -211,6 +234,13 @@ def counts_file_report(settings: Settings, regions: list[Region]) -> verify.Repo
             settings.release,
             settings.grid_year,
         )
+
+
+def verify_checksums(settings: Settings) -> bool:
+    with _errors(checksums.SUMS_NAME):
+        report = verify.verify_checksums(settings.release_dir, settings.release)
+    report.print()
+    return report.ok
 
 
 def verify_tiles(

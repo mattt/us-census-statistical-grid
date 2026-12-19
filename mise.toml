@@ -38,9 +38,14 @@ description = "Check the PMTiles archive against the GeoParquet files"
 depends = ["setup"]
 run = "uv run census-grid verify tiles"
 
+[tasks."verify:checksums"]
+description = "Check the output files against the release's SHA256SUMS file"
+depends = ["setup"]
+run = "uv run census-grid verify checksums"
+
 [tasks.verify]
 description = "Check all outputs"
-run = [{ task = "verify:parquet" }, { task = "verify:tiles" }]
+run = [{ task = "verify:checksums" }, { task = "verify:parquet" }, { task = "verify:tiles" }]
 
 [tasks.test]
 description = "Run the unit tests"

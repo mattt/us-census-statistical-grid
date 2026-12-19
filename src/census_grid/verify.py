@@ -19,6 +19,7 @@ import mapbox_vector_tile
 import pyarrow.parquet as pq
 from pmtiles.reader import MmapSource, Reader
 
+from census_grid.checksums import SUMS_NAME, output_files, parse_sums, sha256
 from census_grid.counts import CENSUS_COLUMNS, TOTAL_ROW_ID, load_counts
 from census_grid.db import one, quote
 from census_grid.grid import (
@@ -546,6 +547,48 @@ def verify_counts_file(
         differ == 0,
         f"{differ:,} rows differ from the region files at the same position, "
         "with the regions in the order AK, AS, CONUS, GUCNMI, HIMOI, PRUSVI",
+    )
+    return report
+
+
+# Checksums
+
+
+def verify_checksums(release_dir: Path, release: Release) -> Report:
+    """Check the release's output files against its `SHA256SUMS` file.
+
+    Each listed file must exist and have the listed digest,
+    and each output file must be listed.
+    """
+    path = release_dir / SUMS_NAME
+    report = Report(str(path))
+    if not report.check(path.is_file(), f"{SUMS_NAME} exists"):
+        return report
+    try:
+        entries = parse_sums(path.read_text())
+    except ValueError as error:
+        report.check(False, f"{SUMS_NAME}: {error}")
+        return report
+    listed = set()
+    for digest, name in entries:
+        listed.add(name)
+        file = release_dir / name
+        if not file.is_file():
+            report.check(False, f"{name}: listed, but it does not exist")
+            continue
+        actual = sha256(file)
+        report.check(
+            actual == digest,
+            f"{name}: SHA-256 matches"
+            if actual == digest
+            else f"{name}: SHA-256 is {actual}, but {SUMS_NAME} lists {digest}",
+        )
+    unlisted = [p.name for p in output_files(release_dir, release) if p.name not in listed]
+    report.check(
+        not unlisted,
+        f"{SUMS_NAME} lists every output file"
+        if not unlisted
+        else f"output files that {SUMS_NAME} does not list: {_sample(unlisted)}",
     )
     return report
 
