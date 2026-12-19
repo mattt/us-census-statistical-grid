@@ -149,6 +149,13 @@ describe("colors", () => {
     }
   });
 
+  it("give the grid control's icon a contrast of at least 3:1, also when pressed", () => {
+    expect(contrast(COLORS.controlIcon, COLORS.controlBackground)).toBeGreaterThanOrEqual(3);
+    expect(contrast(COLORS.controlPressedIcon, COLORS.controlPressed)).toBeGreaterThanOrEqual(3);
+    // The filled button against the rest of the control.
+    expect(contrast(COLORS.controlPressed, COLORS.controlBackground)).toBeGreaterThanOrEqual(3);
+  });
+
   it("measures contrast as WCAG 2 does", () => {
     expect(contrast("#000000", "#ffffff")).toBeCloseTo(21, 5);
     expect(contrast("#2e6f8e", COLORS.land)).toBeCloseTo(3.26, 2);

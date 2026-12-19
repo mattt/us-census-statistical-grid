@@ -12,6 +12,7 @@ import "maplibre-gl/dist/maplibre-gl.css";
 import { FetchSource, PMTiles, Protocol } from "pmtiles";
 import { formatBytes, formatCount, formatPercent } from "../lib/format.ts";
 import { describeGridAngle, turn, UPRIGHT_TOLERANCE } from "../lib/grid-angle.ts";
+import { GridControl } from "./grid-control.ts";
 import { MeteredSource, type Meter } from "../lib/metered-source.ts";
 import { blockSizeAt, buildStyle, CELL_ZOOM, featureAtZoom, selectedFilter } from "../lib/style.ts";
 
@@ -73,6 +74,9 @@ const map = new MapLibreMap({
 });
 // The compass shows north and turns the map back to north when selected.
 map.addControl(new NavigationControl({ visualizePitch: false }));
+// Below the compass, a button that turns the map so that the grid is upright.
+const gridControl = new GridControl();
+map.addControl(gridControl);
 map.addControl(new AttributionControl({ compact: true }));
 
 // pmtiles keeps a failed read of the archive's header or a directory, so the
@@ -124,11 +128,10 @@ map.on("zoom", () => {
   if (selectedSize !== null && blockSizeAt(map.getZoom()) !== selectedSize) select(null);
 });
 
-// The grid's angle on the screen at the center of the view, and a button that
+// The grid's angle on the screen at the center of the view. The grid control
 // is pressed while the grid is upright there. Selecting it turns the map so
 // that the grid is upright, or, when it is, back to north up.
 const gridAngle = element("grid-angle");
-const upright = element<HTMLButtonElement>("grid-upright");
 let target: number | null = null;
 
 function showGridAngle() {
@@ -137,13 +140,12 @@ function showGridAngle() {
   target = described.target;
   gridAngle.textContent = described.text;
   const pressed = target !== null && Math.abs(turn(map.getBearing() - target)) < UPRIGHT_TOLERANCE;
-  upright.setAttribute("aria-pressed", String(pressed));
   // Where north up makes the grid upright, the pressed button has nothing to do.
-  upright.disabled = target === null || (pressed && target === 0);
+  gridControl.show(pressed, target === null || (pressed && target === 0));
 }
 
-upright.addEventListener("click", () => {
-  const pressed = upright.getAttribute("aria-pressed") === "true";
+gridControl.button.addEventListener("click", () => {
+  const pressed = gridControl.button.getAttribute("aria-pressed") === "true";
   map.easeTo({ bearing: pressed ? 0 : (target ?? 0) });
 });
 map.on("moveend", showGridAngle);

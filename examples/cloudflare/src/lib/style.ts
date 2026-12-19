@@ -46,6 +46,12 @@ export const COLORS = {
   // A white line on a black one, visible on every class.
   selected: "#ffffff",
   selectedCasing: "#000000",
+  // The grid control, on MapLibre's white control background. When pressed,
+  // the button is filled.
+  controlBackground: "#ffffff",
+  controlIcon: "#333333",
+  controlPressed: "#0b57d0",
+  controlPressedIcon: "#ffffff",
 };
 
 export const FILL_COLOR: ExpressionSpecification = [

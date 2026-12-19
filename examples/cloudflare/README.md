@@ -286,7 +286,8 @@ from each region's projection parameters in the published GeoParquet files.
 
 The page adjusts for map bearing to show the grid's angle on screen
 at the center of the view.
-The button turns the map to make the grid upright there or restore north up.
+The grid button below the compass turns the map to make the grid upright there
+or restore north up.
 Below 0.05°, the grid counts as upright.
 If north is also up, the button is disabled.
 
