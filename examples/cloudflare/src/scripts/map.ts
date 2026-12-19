@@ -1,0 +1,82 @@
+import { PUBLIC_PMTILES_URL } from "astro:env/client";
+import {
+  addProtocol,
+  AttributionControl,
+  MapLibreMap,
+  NavigationControl,
+  setWorkerUrl,
+} from "maplibre-gl";
+import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?url";
+import "maplibre-gl/dist/maplibre-gl.css";
+import { FetchSource, PMTiles, Protocol } from "pmtiles";
+import { formatBytes, formatCount, formatPercent } from "../lib/format.ts";
+import { MeteredSource, type Meter } from "../lib/metered-source.ts";
+import { buildStyle, CELL_ZOOM, selectedFilter } from "../lib/style.ts";
+
+// The size of grid_2026-11.pmtiles, which both data sources serve.
+const ARCHIVE_BYTES = 118_097_466;
+
+// MapLibre finds its worker next to its own module, which the bundle moves.
+setWorkerUrl(workerUrl);
+
+// A relative setting, such as /data/..., resolves against this page's origin.
+const archiveUrl = new URL(PUBLIC_PMTILES_URL, window.location.href).href;
+
+const element = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+const meterRequests = element("meter-requests");
+const meterBytes = element("meter-bytes");
+const meterShare = element("meter-share");
+const cell = element<HTMLDListElement>("cell");
+const cellHint = element("cell-hint");
+element("archive-host").textContent = new URL(archiveUrl).host;
+
+let frame = 0;
+function showMeter(meter: Meter) {
+  // Many requests can finish in one frame; draw the numbers once per frame.
+  cancelAnimationFrame(frame);
+  frame = requestAnimationFrame(() => {
+    meterRequests.textContent = formatCount(meter.requests);
+    meterBytes.textContent = formatBytes(meter.bytes);
+    meterShare.textContent = formatPercent(meter.bytes / ARCHIVE_BYTES);
+  });
+}
+
+const protocol = new Protocol();
+protocol.add(new PMTiles(new MeteredSource(new FetchSource(archiveUrl), showMeter)));
+addProtocol("pmtiles", protocol.tile);
+
+const map = new MapLibreMap({
+  container: "map",
+  style: buildStyle(archiveUrl, new URL("/basemap.json", window.location.href).href),
+  bounds: [-125, 24, -66, 50],
+  maxZoom: 12,
+  // Keep the view in the URL, such as #10/45.52/-122.68, so that a view can be shared.
+  hash: true,
+  attributionControl: false,
+});
+map.addControl(new NavigationControl({ showCompass: false }));
+map.addControl(new AttributionControl({ compact: true }));
+
+map.on("mousemove", "grid", () => (map.getCanvas().style.cursor = "pointer"));
+map.on("mouseleave", "grid", () => (map.getCanvas().style.cursor = ""));
+
+map.on("click", (event) => {
+  const [feature] = map.queryRenderedFeatures(event.point, { layers: ["grid"] });
+  const props = feature?.properties;
+  map.setFilter("selected", selectedFilter(props ? String(props["grid_id"]) : null));
+  if (!props) {
+    cell.hidden = true;
+    cellHint.hidden = false;
+    return;
+  }
+  const size = Number(props["block_size"]);
+  element("cell-id").textContent = String(props["grid_id"]);
+  element("cell-kind").textContent =
+    size === 1
+      ? "1 km cell"
+      : `Block of ${size} by ${size} cells, zoom in to level ${CELL_ZOOM} for cells`;
+  element("cell-housing").textContent = formatCount(Number(props["housing_unit_addresses"]));
+  element("cell-group").textContent = formatCount(Number(props["group_quarters_addresses"]));
+  cell.hidden = false;
+  cellHint.hidden = true;
+});

@@ -1,0 +1,29 @@
+{
+  "name": "census-grid-cloudflare-example",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "astro": "7.5.2",
+    "maplibre-gl": "6.23.0",
+    "pmtiles": "4.5.0"
+  },
+  "devDependencies": {
+    "@astrojs/check": "0.9.12",
+    "@cloudflare/vitest-plugin": "1.13.0",
+    "@maplibre/maplibre-gl-style-spec": "27.6.0",
+    "oxfmt": "0.83.0",
+    "oxlint": "1.98.0",
+    "typescript": "6.0.3",
+    "vitest": "5.1.2",
+    "wrangler": "4.176.0"
+  },
+  "engines": {
+    "node": ">=22.23.4"
+  },
+  "packageManager": "npm@11.19.1",
+  "allowScripts": {
+    "esbuild@0.28.2": true,
+    "workerd@1.20261216.1": true,
+    "fsevents": false
+  }
+}

@@ -1,4 +1,5 @@
 [tools]
+node = "24"
 python = "3.14"
 uv = "0.13"
 
@@ -88,3 +89,52 @@ set -eu
 cache="$(uv run python -c 'from census_grid.sources import default_cache_dir; print(default_cache_dir())')"
 uv run --script scripts/render_area.py "${CENSUS_GRID_OUTPUT_DIR:-output}/2026-11/grid_2026-11_conus.parquet" "$cache/renders/portland-2026-11.png"
 """
+
+# The Cloudflare example in examples/cloudflare, a TypeScript site with its own packages.
+
+[tasks."example:setup"]
+description = "Install the Cloudflare example's packages from package-lock.json"
+dir = "examples/cloudflare"
+sources = ["package.json", "package-lock.json"]
+outputs = ["node_modules/.package-lock.json"]
+run = "npm ci"
+
+[tasks."example:dev"]
+description = "Run the example site on http://localhost:4731/"
+dir = "examples/cloudflare"
+depends = ["example:setup"]
+run = "node_modules/.bin/astro dev"
+
+[tasks."example:build"]
+description = "Build the example site into examples/cloudflare/dist"
+dir = "examples/cloudflare"
+depends = ["example:setup"]
+run = "node_modules/.bin/astro build"
+
+[tasks."example:lint"]
+description = "Lint the example with Oxlint and check its formatting with oxfmt"
+dir = "examples/cloudflare"
+depends = ["example:setup"]
+run = ["node_modules/.bin/oxlint", "node_modules/.bin/oxfmt --check"]
+
+[tasks."example:format"]
+description = "Format the example with oxfmt"
+dir = "examples/cloudflare"
+depends = ["example:setup"]
+run = "node_modules/.bin/oxfmt"
+
+[tasks."example:typecheck"]
+description = "Type check the example with astro check"
+dir = "examples/cloudflare"
+depends = ["example:setup"]
+run = "node_modules/.bin/astro check"
+
+[tasks."example:test"]
+description = "Run the example's tests with Vitest"
+dir = "examples/cloudflare"
+depends = ["example:setup"]
+run = "node_modules/.bin/vitest run"
+
+[tasks."example:check"]
+description = "Run the example's lint, type check, and tests"
+depends = ["example:lint", "example:typecheck", "example:test"]

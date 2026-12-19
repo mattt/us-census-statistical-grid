@@ -1,0 +1,224 @@
+---
+import { CELL_ZOOM, CLASSES, GROUP_QUARTERS_ONLY } from "../lib/style.ts";
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>U.S. Census Statistical Grid</title>
+    <meta
+      name="description"
+      content="Housing-unit addresses in the 1 km cells of the U.S. Census Bureau Statistical Grid, read from one PMTiles archive with HTTP range requests."
+    />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+  </head>
+  <body>
+    <header>
+      <h1>U.S. Census Statistical Grid</h1>
+      <p>
+        Housing-unit addresses in 1 km cells, November 2026. The map reads one 118&nbsp;MB PMTiles
+        archive with HTTP range requests.
+      </p>
+    </header>
+    <main>
+      <div id="map" role="region" aria-label="Map of housing-unit addresses by grid cell">
+        <noscript>The map needs JavaScript.</noscript>
+      </div>
+      <aside>
+        <section aria-labelledby="legend-title">
+          <h2 id="legend-title">Housing-unit addresses per km²</h2>
+          <ul class="legend">
+            {CLASSES.map(({ color, label }) => (
+              <li>
+                <span class="swatch" style={`--swatch: ${color}`} />
+                {label}
+              </li>
+            ))}
+            <li>
+              <span class="swatch" style={`--swatch: ${GROUP_QUARTERS_ONLY.color}`} />
+              {GROUP_QUARTERS_ONLY.label}
+            </li>
+          </ul>
+          <p class="note">
+            From zoom level {CELL_ZOOM}, each square is one cell. Below it, each square is a block
+            of cells, colored by its average. Cells without addresses are left out.
+          </p>
+        </section>
+
+        <section aria-labelledby="meter-title">
+          <h2 id="meter-title">Range requests this visit</h2>
+          <dl class="meter">
+            <dt>Requests</dt>
+            <dd id="meter-requests">0</dd>
+            <dt>Received</dt>
+            <dd>
+              <span id="meter-bytes">0 B</span> of 118&nbsp;MB
+            </dd>
+            <dt>Share of archive</dt>
+            <dd id="meter-share">0%</dd>
+          </dl>
+          <p class="note">
+            Counted by the code that reads the archive from{" "}
+            <span id="archive-host">the data source</span>, including repeated reads.
+          </p>
+        </section>
+
+        <section aria-labelledby="cell-title" aria-live="polite">
+          <h2 id="cell-title">Selected cell</h2>
+          <p id="cell-hint" class="note">
+            Select a cell on the map to see its counts.
+          </p>
+          <dl id="cell" class="cell" hidden>
+            <dt>Grid ID</dt>
+            <dd id="cell-id"></dd>
+            <dt>Feature</dt>
+            <dd id="cell-kind"></dd>
+            <dt>Housing-unit addresses</dt>
+            <dd id="cell-housing"></dd>
+            <dt>Group-quarters addresses</dt>
+            <dd id="cell-group"></dd>
+          </dl>
+        </section>
+      </aside>
+    </main>
+    <footer>
+      Source: U.S. Census Bureau, Statistical Grid and Address Count Listing Files, November 2026
+      release. The Census Bureau does not endorse this map. Base map: Natural Earth.{" "}
+      <a href="https://github.com/mattt/us-census-statistical-grid">Source code</a>
+    </footer>
+    <script src="../scripts/map.ts"></script>
+  </body>
+</html>
+
+<style is:global>
+  /* Breakpoint: (width > 48rem) puts the panel beside the map. */
+  :root {
+    color-scheme: dark;
+    --text: #e8eaed;
+    --muted: #b4bac4;
+    --panel: #1d2026;
+    --line: #353a44;
+    --link: #9cc8ff;
+    font-family: system-ui, sans-serif;
+    line-height: 1.4;
+    background: #101215;
+    color: var(--text);
+  }
+
+  body {
+    margin: 0;
+    min-height: 100dvh;
+    display: grid;
+    grid-template-rows: auto 1fr auto;
+  }
+
+  header,
+  footer {
+    padding: 0.75rem 1rem;
+  }
+
+  h1 {
+    margin: 0;
+    font-size: 1.25rem;
+  }
+
+  header p {
+    margin: 0.25rem 0 0;
+    color: var(--muted);
+  }
+
+  main {
+    display: grid;
+    grid-template-rows: minmax(60dvh, 1fr) auto;
+  }
+
+  #map {
+    min-height: 60dvh;
+  }
+
+  aside {
+    background: var(--panel);
+    border-block-start: 1px solid var(--line);
+    padding: 0 1rem 1rem;
+  }
+
+  @media (width > 48rem) {
+    main {
+      grid-template-rows: none;
+      grid-template-columns: 1fr 20rem;
+    }
+
+    #map {
+      min-height: 0;
+    }
+
+    aside {
+      border-block-start: none;
+      border-inline-start: 1px solid var(--line);
+      overflow-y: auto;
+    }
+  }
+
+  h2 {
+    font-size: 1rem;
+    margin: 1rem 0 0.5rem;
+  }
+
+  .legend {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    gap: 0.25rem;
+  }
+
+  .legend li {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+  }
+
+  .swatch {
+    inline-size: 1.25rem;
+    block-size: 1rem;
+    background: var(--swatch);
+    border: 1px solid var(--muted);
+  }
+
+  .note {
+    color: var(--muted);
+    font-size: 0.875rem;
+    margin: 0.5rem 0 0;
+  }
+
+  dl {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 0.25rem 1rem;
+    margin: 0;
+  }
+
+  dt {
+    color: var(--muted);
+  }
+
+  dd {
+    margin: 0;
+    font-variant-numeric: tabular-nums;
+  }
+
+  dl[hidden] {
+    display: none;
+  }
+
+  footer {
+    color: var(--muted);
+    font-size: 0.875rem;
+  }
+
+  a {
+    color: var(--link);
+  }
+</style>
