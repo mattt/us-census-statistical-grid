@@ -2,6 +2,7 @@ import { PUBLIC_PMTILES_URL } from "astro:env/client";
 import {
   addProtocol,
   AttributionControl,
+  type ErrorEvent,
   MapLibreMap,
   NavigationControl,
   setWorkerUrl,
@@ -58,6 +59,16 @@ const map = new MapLibreMap({
 // The compass shows north and turns the map back to north when selected.
 map.addControl(new NavigationControl({ visualizePitch: false }));
 map.addControl(new AttributionControl({ compact: true }));
+
+// pmtiles keeps a failed read of the archive's header or a directory, so the
+// map cannot recover from it without a reload. MapLibre logs errors only when
+// nothing listens for them, so this listener logs them itself.
+const archiveError = element("archive-error");
+element("archive-reload").addEventListener("click", () => window.location.reload());
+map.on("error", (event: ErrorEvent & { sourceId?: string }) => {
+  console.error(event.error);
+  if (event.sourceId === "grid") archiveError.hidden = false;
+});
 
 map.on("mousemove", "grid", () => (map.getCanvas().style.cursor = "pointer"));
 map.on("mouseleave", "grid", () => (map.getCanvas().style.cursor = ""));

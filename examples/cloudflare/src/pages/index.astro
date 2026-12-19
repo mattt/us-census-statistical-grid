@@ -25,6 +25,12 @@ import { CELL_ZOOM, CLASSES, GROUP_QUARTERS_ONLY } from "../lib/style.ts";
     <main>
       <div id="map" role="region" aria-label="Map of housing-unit addresses by grid cell">
         <noscript>The map needs JavaScript.</noscript>
+        <div id="archive-error" class="archive-error" role="alert" hidden>
+          <p>The map could not read the archive, so cells may be missing.</p>
+          <button id="archive-reload" type="button">
+            Reload the page
+          </button>
+        </div>
       </div>
       <aside tabindex="0" aria-label="Legend, archive reads, and selected cell">
         <section aria-labelledby="legend-title">
@@ -149,6 +155,30 @@ import { CELL_ZOOM, CLASSES, GROUP_QUARTERS_ONLY } from "../lib/style.ts";
 
   #map {
     min-height: 60dvh;
+  }
+
+  .archive-error {
+    position: absolute;
+    inset-block-start: 0.75rem;
+    inset-inline-start: 0.75rem;
+    z-index: 3;
+    max-inline-size: 20rem;
+    padding: 0.5rem 0.75rem 0.75rem;
+    background: var(--panel);
+    border: 1px solid var(--muted);
+    border-radius: 0.25rem;
+    font:
+      0.875rem/1.4 system-ui,
+      sans-serif;
+    color: var(--text);
+  }
+
+  .archive-error p {
+    margin: 0;
+  }
+
+  .archive-error[hidden] {
+    display: none;
   }
 
   aside {
