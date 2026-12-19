@@ -338,7 +338,10 @@ Either way, `build tiles` needs tippecanoe and `pmtiles` on your `PATH`.
 `build parquet` downloads any sources missing from the cache,
 so `download` is optional.
 
-Commands accept region names and default to all regions.
+Commands accept region names and default to all regions,
+except `verify checksums`.
+It checks the whole release directory
+and accepts only `--release` and `-o`/`--output-dir`.
 
 | Option | Default |
 | --- | --- |
