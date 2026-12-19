@@ -251,8 +251,10 @@ On 2026-12-19, headless Chrome at 1280 by 800 pixels opened the page with an emp
 waited for the map to settle, and then moved to Portland, Oregon (`#10/45.52/-122.68`).
 The meter counts reads of the archive, each a part that the map asked for,
 and the bytes that those reads returned to the map.
-With an empty cache and no failed reads, a read is one 206 response,
-and the meter's numbers matched Chrome's own count of 206 responses and their bytes.
+With an empty cache and no failed reads, a read is one 206 response.
+In every run with the Worker, the meter's numbers matched Chrome's own count
+of 206 responses and their bytes.
+In every run with Hugging Face, the meter's reads matched Chrome's count of redirects.
 A read that the browser answers from its cache also counts,
 and a read that fails or is cancelled counts without bytes.
 
