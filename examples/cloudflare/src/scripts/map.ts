@@ -94,9 +94,16 @@ function select(props: Record<string, unknown> | null) {
   element("cell-group").textContent = formatCount(Number(props["group_quarters_addresses"]));
 }
 
-map.on("click", (event) => {
-  const [feature] = map.queryRenderedFeatures(event.point, { layers: ["grid"] });
+function selectAt(point: { x: number; y: number }) {
+  const [feature] = map.queryRenderedFeatures([point.x, point.y], { layers: ["grid"] });
   select(feature?.properties ?? null);
+}
+
+map.on("click", (event) => selectAt(event.point));
+// From the keyboard: the arrow keys move the focused map, and Enter selects
+// the cell at the center of the view.
+map.getCanvas().addEventListener("keydown", (event) => {
+  if (event.key === "Enter") selectAt(map.project(map.getCenter()));
 });
 map.on("zoom", () => {
   if (selectedSize !== null && blockSizeAt(map.getZoom()) !== selectedSize) select(null);
