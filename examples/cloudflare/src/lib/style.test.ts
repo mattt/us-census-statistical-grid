@@ -50,6 +50,8 @@ describe("the grid layer", () => {
     const style = buildStyle("https://example.com/", "https://example.org/grid.pmtiles");
     const grid = style.layers.find((layer) => layer.id === "grid");
     const paint = grid?.type === "fill" ? grid.paint?.["fill-color"] : undefined;
+    // fillColor() would use FILL_COLOR in place of a missing paint value.
+    expect(paint).toBeDefined();
     for (const [i, { min, color: hex }] of CLASSES.entries()) {
       expect(fillColor({ housing_unit_addresses: min || 1, block_size: 1 }, paint)).toBe(
         color(hex),
