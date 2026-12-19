@@ -5,7 +5,14 @@ import {
   type StylePropertySpecification,
 } from "@maplibre/maplibre-gl-style-spec";
 import { describe, expect, it } from "vitest";
-import { buildStyle, CLASSES, FILL_COLOR, GROUP_QUARTERS_ONLY, selectedFilter } from "./style.ts";
+import {
+  buildStyle,
+  CLASSES,
+  COLORS,
+  FILL_COLOR,
+  GROUP_QUARTERS_ONLY,
+  selectedFilter,
+} from "./style.ts";
 
 // The parts of the style specification's fill-color property that parsing reads.
 const FILL_COLOR_SPEC: StylePropertySpecification = {
@@ -66,5 +73,32 @@ describe("selectedFilter", () => {
   it("matches one grid ID, or nothing", () => {
     expect(selectedFilter("CN_0383_0324")).toEqual(["==", ["get", "grid_id"], "CN_0383_0324"]);
     expect(selectedFilter(null)).toEqual(["==", ["get", "grid_id"], ""]);
+  });
+});
+
+/** The WCAG 2 contrast ratio of two sRGB colors in #rrggbb form. */
+function contrast(a: string, b: string): number {
+  const luminance = (hex: string) => {
+    const [r, g, b] = [1, 3, 5].map((i) => {
+      const c = parseInt(hex.slice(i, i + 2), 16) / 255;
+      return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+    }) as [number, number, number];
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const [high, low] = [luminance(a), luminance(b)].sort((x, y) => y - x) as [number, number];
+  return (high + 0.05) / (low + 0.05);
+}
+
+describe("colors", () => {
+  it("have a contrast of at least 3:1 with the land and the water", () => {
+    for (const { color } of [...CLASSES, GROUP_QUARTERS_ONLY]) {
+      expect(contrast(color, COLORS.land), color).toBeGreaterThanOrEqual(3);
+      expect(contrast(color, COLORS.water), color).toBeGreaterThanOrEqual(3);
+    }
+  });
+
+  it("measures contrast as WCAG 2 does", () => {
+    expect(contrast("#000000", "#ffffff")).toBeCloseTo(21, 5);
+    expect(contrast("#2e6f8e", COLORS.land)).toBeCloseTo(3.26, 2);
   });
 });

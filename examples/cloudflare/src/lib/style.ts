@@ -15,29 +15,32 @@ export const DENSITY: ExpressionSpecification = [
   ["*", ["get", "block_size"], ["get", "block_size"]],
 ];
 
-// Seven classes from the viridis color map, from 0.32 to 1.0, which stay in
-// order of lightness for readers with any common color vision deficiency.
-// The darkest class has a contrast ratio of 2.9:1 with the land color,
-// and the lightest 14:1.
+// Seven classes from the viridis color map, from 0.36 to 1.0. Viridis grows
+// lighter from class to class, also for readers with a common color vision
+// deficiency, so the order of the classes stays readable. Every class has a
+// contrast ratio of at least 3:1 with the land and the water (style.test.ts).
 export const CLASSES = [
-  { min: 0, color: "#32648e", label: "Under 10" },
-  { min: 10, color: "#27808e", label: "10 to 50" },
-  { min: 50, color: "#1e9b8a", label: "50 to 250" },
-  { min: 250, color: "#32b67a", label: "250 to 500" },
-  { min: 500, color: "#69cd5b", label: "500 to 1,000" },
-  { min: 1000, color: "#b2dd2d", label: "1,000 to 2,500" },
+  { min: 0, color: "#2e6f8e", label: "Under 10" },
+  { min: 10, color: "#23888e", label: "10 to 50" },
+  { min: 50, color: "#1fa187", label: "50 to 250" },
+  { min: 250, color: "#3bbb75", label: "250 to 500" },
+  { min: 500, color: "#73d056", label: "500 to 1,000" },
+  { min: 1000, color: "#b8de29", label: "1,000 to 2,500" },
   { min: 2500, color: "#fde725", label: "2,500 or more" },
 ] as const;
 
 // Cells with group-quarters addresses but no housing-unit addresses.
-export const GROUP_QUARTERS_ONLY = { color: "#8a8f98", label: "None; group quarters only" };
+// A light gray, far from every class also under simulated color vision deficiencies.
+export const GROUP_QUARTERS_ONLY = { color: "#b0b4ba", label: "None; group quarters only" };
 
 export const COLORS = {
   water: "#0a1a26",
   land: "#14161a",
   country: "#7b8494",
   state: "#4a515d",
+  // A white line on a black one, visible on every class.
   selected: "#ffffff",
+  selectedCasing: "#000000",
 };
 
 export const FILL_COLOR: ExpressionSpecification = [
@@ -109,6 +112,14 @@ export function buildStyle(archiveUrl: string, basemapUrl: string): StyleSpecifi
         source: "basemap",
         filter: ["==", ["get", "kind"], "country"],
         paint: { "line-color": COLORS.country, "line-width": 1 },
+      },
+      {
+        id: "selected-casing",
+        type: "line",
+        source: "grid",
+        "source-layer": GRID_LAYER,
+        filter: selectedFilter(null),
+        paint: { "line-color": COLORS.selectedCasing, "line-width": 4 },
       },
       {
         id: "selected",

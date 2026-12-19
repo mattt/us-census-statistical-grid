@@ -63,7 +63,9 @@ map.on("mouseleave", "grid", () => (map.getCanvas().style.cursor = ""));
 map.on("click", (event) => {
   const [feature] = map.queryRenderedFeatures(event.point, { layers: ["grid"] });
   const props = feature?.properties;
-  map.setFilter("selected", selectedFilter(props ? String(props["grid_id"]) : null));
+  const filter = selectedFilter(props ? String(props["grid_id"]) : null);
+  map.setFilter("selected-casing", filter);
+  map.setFilter("selected", filter);
   if (!props) {
     cell.hidden = true;
     cellHint.hidden = false;

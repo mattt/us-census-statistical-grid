@@ -26,7 +26,7 @@ import { CELL_ZOOM, CLASSES, GROUP_QUARTERS_ONLY } from "../lib/style.ts";
       <div id="map" role="region" aria-label="Map of housing-unit addresses by grid cell">
         <noscript>The map needs JavaScript.</noscript>
       </div>
-      <aside>
+      <aside tabindex="0" aria-label="Legend, requests, and selected cell">
         <section aria-labelledby="legend-title">
           <h2 id="legend-title">Housing-unit addresses per km²</h2>
           <ul class="legend">
@@ -107,6 +107,7 @@ import { CELL_ZOOM, CLASSES, GROUP_QUARTERS_ONLY } from "../lib/style.ts";
     color: var(--text);
   }
 
+  /* On a phone, the page scrolls: the map, then the panel. */
   body {
     margin: 0;
     min-height: 100dvh;
@@ -144,8 +145,14 @@ import { CELL_ZOOM, CLASSES, GROUP_QUARTERS_ONLY } from "../lib/style.ts";
     padding: 0 1rem 1rem;
   }
 
+  /* Beside the map, the page fits the window, and the panel scrolls. */
   @media (width > 48rem) {
+    body {
+      block-size: 100dvh;
+    }
+
     main {
+      min-block-size: 0;
       grid-template-rows: none;
       grid-template-columns: 1fr 20rem;
     }
