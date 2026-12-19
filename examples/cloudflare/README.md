@@ -63,14 +63,16 @@ and serves it with `wrangler dev`, which runs the Worker in the local Workers ru
 ## Deploy
 
 These steps need a Cloudflare account with R2 turned on,
-`npx wrangler login` once,
+`mise exec -- npx wrangler login` once,
 and the archive from the download and checksum step above, with `ARCHIVE` set to its path.
 Run them in `examples/cloudflare`, after `mise run example:setup`.
+`mise exec --` runs Wrangler with the Node.js version that mise installs;
+Wrangler needs Node.js 22.19.0 or later.
 
 1. Create the bucket:
 
    ```sh
-   npx wrangler r2 bucket create census-grid --update-config=false
+   mise exec -- npx wrangler r2 bucket create census-grid --update-config=false
    ```
 
    Without `--update-config=false`, Wrangler asks whether to add the bucket to `wrangler.jsonc`.
@@ -80,7 +82,7 @@ Run them in `examples/cloudflare`, after `mise run example:setup`.
 2. Upload the archive under the `data/` prefix:
 
    ```sh
-   npx wrangler r2 object put census-grid/data/2026-11/grid_2026-11.pmtiles \
+   mise exec -- npx wrangler r2 object put census-grid/data/2026-11/grid_2026-11.pmtiles \
      --file "$ARCHIVE" --remote
    ```
 
@@ -97,7 +99,7 @@ Run them in `examples/cloudflare`, after `mise run example:setup`.
 4. Deploy the Worker with the site:
 
    ```sh
-   npx wrangler deploy
+   mise exec -- npx wrangler deploy
    ```
 
 The site cannot hold the archive as a static asset,
