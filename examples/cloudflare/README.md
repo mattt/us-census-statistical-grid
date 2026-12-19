@@ -154,8 +154,11 @@ They also check that the Worker cancels every body from R2 that its response doe
 such as the body behind a 304.
 The tests run against the local R2 simulation.
 
-A fault before the response starts gets 503 and a log entry,
-also when the object changes between two operations.
+A fault before the response starts gets 503 and a log entry.
+So does a change of the object between two `get()` calls,
+because the second one reads only the version that the first one returned.
+A change before the `head()` that follows a rejected range
+gets the answer for the new object, such as 404 after a deletion.
 A body that fails while it streams ends the response early,
 after its status has been sent.
 
@@ -178,7 +181,7 @@ which is where a first deployment of this example runs.
 [Workers Cache](https://developers.cloudflare.com/workers/cache/)
 bills every request to the Worker at the request rate,
 including requests for static assets, which are otherwise free.
-Each request that reaches the Worker therefore reads from R2.
+Each `GET` or `HEAD` under `data/` that reaches the Worker therefore reads from R2.
 
 ## Cost
 
@@ -212,7 +215,7 @@ and a path outside `data/` or another method makes none.
 A `GET` takes a second operation only when R2 rejects its range,
 as for a range past the end or a storage fault,
 or when `If-Range` names an older version.
-Each range request that the map makes takes one.
+Each range request that the map makes, for a part of the archive, takes one.
 A client can also ask for the whole 118 MB archive,
 with no `Range` header or with several ranges:
 that is one request and one operation, like a range request,

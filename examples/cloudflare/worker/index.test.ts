@@ -398,6 +398,20 @@ describe("R2 operations", () => {
     expect(response.status).toBe(503);
   });
 
+  it("logs a failed cancel and still sends the response", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const failingCancel: Fault = async (bucket, key, options) => {
+      const object = await bucket.get(key as string, options as R2GetOptions);
+      if (object !== null && "body" in object) {
+        object.body.cancel = () => Promise.reject(new Error("cancel failed"));
+      }
+      return object;
+    };
+    const response = await get({ "If-None-Match": "*" }, "GET", URL, { get: failingCancel });
+    expect(response.status).toBe(304);
+    expect(log).toHaveBeenCalledOnce();
+  });
+
   it("answers any range of an empty object with 416 (14.1.2)", async () => {
     await env.GRID.put("data/empty", new Uint8Array(0));
     for (const range of ["bytes=-1", "bytes=0-"]) {

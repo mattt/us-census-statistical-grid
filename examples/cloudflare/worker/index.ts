@@ -31,7 +31,11 @@ export default {
       console.error({ message: "R2 read failed", url: request.url, error: String(error) });
       return status(503);
     });
-    await Promise.all(bodies.filter((body) => body !== response.body).map((body) => body.cancel()));
+    // A failed cancel is logged, and the response still goes out.
+    const unsent = bodies.filter((body) => body !== response.body);
+    await Promise.all(unsent.map((body) => body.cancel())).catch((error: unknown) => {
+      console.error({ message: "R2 body cancel failed", url: request.url, error: String(error) });
+    });
     return response;
   },
 } satisfies ExportedHandler<Env>;
