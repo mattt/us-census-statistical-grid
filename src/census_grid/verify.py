@@ -557,39 +557,56 @@ def verify_counts_file(
 def verify_checksums(release_dir: Path, release: Release) -> Report:
     """Check the release's output files against its `SHA256SUMS` file.
 
-    Each listed file must exist and have the listed digest,
-    and each output file must be listed.
+    The directory must hold at least one output file of the release,
+    and the file must list exactly the output files, each once.
+    Only when the names match does the check read the files and compare digests.
     """
     path = release_dir / SUMS_NAME
     report = Report(str(path))
     if not report.check(path.is_file(), f"{SUMS_NAME} exists"):
         return report
     try:
-        entries = parse_sums(path.read_text())
+        entries = parse_sums(path.read_bytes())
     except ValueError as error:
         report.check(False, f"{SUMS_NAME}: {error}")
         return report
-    listed = set()
-    for digest, name in entries:
-        listed.add(name)
-        file = release_dir / name
-        if not file.is_file():
-            report.check(False, f"{name}: listed, but it does not exist")
-            continue
-        actual = sha256(file)
-        report.check(
-            actual == digest,
-            f"{name}: SHA-256 matches"
-            if actual == digest
-            else f"{name}: SHA-256 is {actual}, but {SUMS_NAME} lists {digest}",
-        )
-    unlisted = [p.name for p in output_files(release_dir, release) if p.name not in listed]
+    outputs = {p.name for p in output_files(release_dir, release)}
+    if not report.check(
+        bool(outputs), f"{release_dir} has output files of release {release.label}"
+    ):
+        return report
+    names = [name for _, name in entries]
+    repeated = sorted({name for name in names if names.count(name) > 1})
+    extra = sorted(set(names) - outputs)
+    unlisted = sorted(outputs - set(names))
+    report.check(
+        not repeated,
+        f"{SUMS_NAME} lists each file once"
+        if not repeated
+        else f"{SUMS_NAME} lists files more than once: {_sample(repeated)}",
+    )
+    report.check(
+        not extra,
+        f"{SUMS_NAME} lists only output files"
+        if not extra
+        else f"{SUMS_NAME} lists files that are not output files here: {_sample(extra)}",
+    )
     report.check(
         not unlisted,
         f"{SUMS_NAME} lists every output file"
         if not unlisted
         else f"output files that {SUMS_NAME} does not list: {_sample(unlisted)}",
     )
+    if not report.ok:
+        return report
+    for digest, name in entries:
+        actual = sha256(release_dir / name)
+        report.check(
+            actual == digest,
+            f"{name}: SHA-256 matches"
+            if actual == digest
+            else f"{name}: SHA-256 is {actual}, but {SUMS_NAME} lists {digest}",
+        )
     return report
 
 

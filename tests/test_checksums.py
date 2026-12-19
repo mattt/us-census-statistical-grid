@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 from conftest import GRID_YEAR, RELEASE
 
-from census_grid import pipeline
+from census_grid import pipeline, verify
 from census_grid.checksums import SUMS_NAME, parse_sums, write_sums
 from census_grid.cli import EXIT_CHECK_FAILED, EXIT_OK, main
 from census_grid.parquet import counts_parquet_name, region_parquet_name
@@ -59,36 +59,107 @@ def test_checksum_tools_read_the_file(release_dir, command):
     assert result.returncode != 0
 
 
+def _failed(report) -> list[str]:
+    return [message for ok, message in report.checks if not ok]
+
+
+def _passed(report) -> list[str]:
+    return [message for ok, message in report.checks if ok]
+
+
 def test_verify_passes_for_the_written_file(release_dir):
     write_sums(release_dir, RELEASE)
     report = verify_checksums(release_dir, RELEASE)
-    assert report.ok, report.checks
+    assert _failed(report) == []
+    assert _passed(report)[-2:] == [
+        "grid_2026-11.pmtiles: SHA-256 matches",
+        "grid_2026-11_as.parquet: SHA-256 matches",
+    ]
 
 
 def test_verify_fails_for_a_changed_file(release_dir):
     write_sums(release_dir, RELEASE)
     (release_dir / "grid_2026-11_as.parquet").write_bytes(b"changed")
-    report = verify_checksums(release_dir, RELEASE)
-    failed = [message for ok, message in report.checks if not ok]
+    failed = _failed(verify_checksums(release_dir, RELEASE))
     assert len(failed) == 1
     assert failed[0].startswith("grid_2026-11_as.parquet: SHA-256 is")
 
 
-def test_verify_fails_for_a_missing_or_unlisted_file(release_dir):
+def test_verify_compares_names_before_it_reads_any_file(release_dir, monkeypatch):
     write_sums(release_dir, RELEASE)
     (release_dir / "grid_2026-11.pmtiles").unlink()
     (release_dir / "grid_2026-11_gucnmi.parquet").write_bytes(b"new region")
-    failed = [m for ok, m in verify_checksums(release_dir, RELEASE).checks if not ok]
-    assert failed == [
-        "grid_2026-11.pmtiles: listed, but it does not exist",
+    read = []
+    monkeypatch.setattr(verify, "sha256", lambda path: read.append(path) or "")
+    assert _failed(verify_checksums(release_dir, RELEASE)) == [
+        f"{SUMS_NAME} lists files that are not output files here: grid_2026-11.pmtiles",
         f"output files that {SUMS_NAME} does not list: grid_2026-11_gucnmi.parquet",
+    ]
+    assert read == []
+
+
+def test_verify_fails_without_output_files(tmp_path):
+    (tmp_path / SUMS_NAME).write_bytes(b"")
+    assert _failed(verify_checksums(tmp_path, RELEASE)) == [
+        f"{tmp_path} has output files of release 2026-11"
+    ]
+    # A file that is not an output, with a matching line, does not count.
+    (tmp_path / "notes.txt").write_bytes(b"notes")
+    (tmp_path / SUMS_NAME).write_text(f"{_digest(b'notes')}  notes.txt\n")
+    assert not verify_checksums(tmp_path, RELEASE).ok
+
+
+def test_verify_fails_for_an_empty_file_beside_outputs(release_dir):
+    (release_dir / SUMS_NAME).write_bytes(b"")
+    assert _failed(verify_checksums(release_dir, RELEASE)) == [
+        f"output files that {SUMS_NAME} does not list: "
+        "grid_2026-11.pmtiles, grid_2026-11_as.parquet"
     ]
 
 
-def test_verify_fails_without_the_file_or_for_a_malformed_line(release_dir):
-    assert not verify_checksums(release_dir, RELEASE).ok
-    (release_dir / SUMS_NAME).write_text("not a digest  grid_2026-11_as.parquet\n")
-    assert not verify_checksums(release_dir, RELEASE).ok
+def test_verify_fails_for_a_repeated_line(release_dir):
+    write_sums(release_dir, RELEASE)
+    path = release_dir / SUMS_NAME
+    path.write_bytes(path.read_bytes() * 2)
+    assert _failed(verify_checksums(release_dir, RELEASE)) == [
+        f"{SUMS_NAME} lists files more than once: grid_2026-11.pmtiles, grid_2026-11_as.parquet"
+    ]
+
+
+def test_verify_fails_without_the_file(release_dir):
+    assert _failed(verify_checksums(release_dir, RELEASE)) == [f"{SUMS_NAME} exists"]
+
+
+@pytest.mark.parametrize(
+    ("line", "problem"),
+    [
+        (b"not a digest  grid_2026-11_gucnmi.parquet\n", "line 3 is not a SHA-256 digest"),
+        (
+            b"%s  ../grid_2026-11_gucnmi.parquet\n",
+            "line 3: '../grid_2026-11_gucnmi.parquet' is not",
+        ),
+        (b"%s  grid_2026-11_gucnmi.parquet\r\n", "line 3: 'grid_2026-11_gucnmi.parquet\\r' has"),
+        (b"%s  a\r%s  grid_2026-11_gucnmi.parquet\n", "line 3: 'a\\r"),
+        (b"%s  a\x0b%s  grid_2026-11_gucnmi.parquet\n", "line 3: 'a\\x0b"),
+        (b"\xff\n", "not UTF-8"),
+    ],
+)
+def test_verify_fails_for_a_bad_line_after_good_ones(release_dir, line, problem):
+    """Each bad line follows a complete list, so only the bad line can fail the check."""
+    write_sums(release_dir, RELEASE)
+    digest = _digest(b"region").encode()
+    line = line.replace(b"%s", digest)
+    with (release_dir / SUMS_NAME).open("ab") as f:
+        f.write(line)
+    failed = _failed(verify_checksums(release_dir, RELEASE))
+    assert len(failed) == 1
+    assert failed[0].startswith(f"{SUMS_NAME}: {problem}"), failed
+
+
+def test_write_refuses_a_name_with_a_control_character(release_dir):
+    (release_dir / "grid_2026-11_as\n.parquet").write_bytes(b"region")
+    with pytest.raises(ValueError, match="control character"):
+        write_sums(release_dir, RELEASE)
 
 
 def test_verify_checksums_command(release_dir, capsys):
@@ -126,6 +197,6 @@ def test_a_failed_build_step_leaves_no_file(release_dir):
 
 
 def test_the_committed_file_lists_the_seven_parquet_files():
-    names = [name for _, name in parse_sums(COMMITTED.read_text())]
+    names = [name for _, name in parse_sums(COMMITTED.read_bytes())]
     expected = [region_parquet_name(RELEASE, r) for r in REGIONS] + [counts_parquet_name(RELEASE)]
     assert sorted(names) == sorted(expected)

@@ -42,17 +42,46 @@ def sha256(path: Path) -> str:
         return hashlib.file_digest(f, "sha256").hexdigest()
 
 
+def name_problem(name: str) -> str | None:
+    """Say why `name` cannot be a line's file name, or return None.
+
+    A name must be one file in the release directory,
+    without control characters, which the checksum tools read differently.
+    """
+    if any(ord(c) < 0x20 or ord(c) == 0x7F for c in name):
+        return f"{name!r} has a control character"
+    if "/" in name or "\\" in name or name in (".", ".."):
+        return f"{name!r} is not a file in the release directory"
+    return None
+
+
 def format_sums(files: list[Path]) -> str:
+    for path in files:
+        if problem := name_problem(path.name):
+            raise ValueError(f"cannot list {problem}")
     return "".join(f"{sha256(path)}  {path.name}\n" for path in files)
 
 
-def parse_sums(text: str) -> list[tuple[str, str]]:
-    """Return the (digest, file name) pairs of a `SHA256SUMS` file."""
+def parse_sums(data: bytes) -> list[tuple[str, str]]:
+    """Return the (digest, file name) pairs of a `SHA256SUMS` file.
+
+    Lines end with LF only, as the checksum tools read them;
+    a CR or another control character in a line is an error.
+    """
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError as error:
+        raise ValueError(f"not UTF-8: {error}") from None
+    lines = text.split("\n")
+    if lines[-1] == "":
+        lines.pop()
     entries = []
-    for number, line in enumerate(text.splitlines(), start=1):
+    for number, line in enumerate(lines, start=1):
         match = _LINE.fullmatch(line)
         if match is None:
             raise ValueError(f"line {number} is not a SHA-256 digest and a file name: {line!r}")
+        if problem := name_problem(match.group(2)):
+            raise ValueError(f"line {number}: {problem}")
         entries.append((match.group(1), match.group(2)))
     return entries
 
