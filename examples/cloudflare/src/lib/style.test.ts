@@ -10,6 +10,7 @@ import {
   buildStyle,
   CLASSES,
   COLORS,
+  featureAtZoom,
   FILL_COLOR,
   GROUP_QUARTERS_ONLY,
   selectedFilter,
@@ -102,10 +103,28 @@ describe("blockSizeAt", () => {
   });
 });
 
+describe("featureAtZoom", () => {
+  it("skips a parent tile's block that shares the grid ID", () => {
+    const block = { properties: { grid_id: "CN_0383_0323", block_size: 2 } };
+    const cell = { properties: { grid_id: "CN_0383_0323", block_size: 1 } };
+    expect(featureAtZoom([block, cell], 9.5)).toBe(cell);
+    expect(featureAtZoom([block], 9.5)).toBeUndefined();
+    expect(featureAtZoom([cell, block], 8.5)).toBe(block);
+  });
+});
+
 describe("selectedFilter", () => {
-  it("matches one grid ID, or nothing", () => {
-    expect(selectedFilter("CN_0383_0324")).toEqual(["==", ["get", "grid_id"], "CN_0383_0324"]);
-    expect(selectedFilter(null)).toEqual(["==", ["get", "grid_id"], ""]);
+  it("matches one grid ID at one block size, or nothing", () => {
+    expect(selectedFilter("CN_0383_0323", 2)).toEqual([
+      "all",
+      ["==", ["get", "grid_id"], "CN_0383_0323"],
+      ["==", ["get", "block_size"], 2],
+    ]);
+    expect(selectedFilter(null)).toEqual([
+      "all",
+      ["==", ["get", "grid_id"], ""],
+      ["==", ["get", "block_size"], 0],
+    ]);
   });
 });
 

@@ -68,9 +68,25 @@ export function blockSizeAt(zoom: number): number {
   return zoom >= CELL_ZOOM ? 1 : 2 ** (CELL_ZOOM - Math.floor(zoom));
 }
 
-/** Matches the copies of one feature in every tile, or no feature. */
-export function selectedFilter(gridId: string | null): FilterSpecification {
-  return ["==", ["get", "grid_id"], gridId ?? ""];
+/**
+ * The first of the features that has the block size of the zoom level.
+ * While a tile loads, MapLibre keeps its parent on screen, and the parent's
+ * blocks can have the grid_id of a cell or a smaller block.
+ */
+export function featureAtZoom<T extends { properties: Record<string, unknown> }>(
+  features: T[],
+  zoom: number,
+): T | undefined {
+  return features.find((feature) => feature.properties["block_size"] === blockSizeAt(zoom));
+}
+
+/** Matches the copies of one feature in every tile, by its ID and block size, or no feature. */
+export function selectedFilter(gridId: string | null, blockSize = 0): FilterSpecification {
+  return [
+    "all",
+    ["==", ["get", "grid_id"], gridId ?? ""],
+    ["==", ["get", "block_size"], blockSize],
+  ];
 }
 
 // One open-licensed font, as SDF glyphs that the site serves itself, in

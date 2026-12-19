@@ -13,7 +13,7 @@ import { FetchSource, PMTiles, Protocol } from "pmtiles";
 import { formatBytes, formatCount, formatPercent } from "../lib/format.ts";
 import { describeGridAngle, UPRIGHT_TOLERANCE } from "../lib/grid-angle.ts";
 import { MeteredSource, type Meter } from "../lib/metered-source.ts";
-import { blockSizeAt, buildStyle, CELL_ZOOM, selectedFilter } from "../lib/style.ts";
+import { blockSizeAt, buildStyle, CELL_ZOOM, featureAtZoom, selectedFilter } from "../lib/style.ts";
 
 // The size of grid_2026-11.pmtiles, which both data sources serve.
 const ARCHIVE_BYTES = 118_097_466;
@@ -78,10 +78,10 @@ map.on("mouseleave", "grid", () => (map.getCanvas().style.cursor = ""));
 let selectedSize: number | null = null;
 
 function select(props: Record<string, unknown> | null) {
-  const filter = selectedFilter(props ? String(props["grid_id"]) : null);
+  selectedSize = props ? Number(props["block_size"]) : null;
+  const filter = selectedFilter(props ? String(props["grid_id"]) : null, selectedSize ?? 0);
   map.setFilter("selected-casing", filter);
   map.setFilter("selected", filter);
-  selectedSize = props ? Number(props["block_size"]) : null;
   cell.hidden = props === null;
   cellHint.hidden = props !== null;
   if (!props || selectedSize === null) return;
@@ -95,8 +95,8 @@ function select(props: Record<string, unknown> | null) {
 }
 
 function selectAt(point: { x: number; y: number }) {
-  const [feature] = map.queryRenderedFeatures([point.x, point.y], { layers: ["grid"] });
-  select(feature?.properties ?? null);
+  const features = map.queryRenderedFeatures([point.x, point.y], { layers: ["grid"] });
+  select(featureAtZoom(features, map.getZoom())?.properties ?? null);
 }
 
 map.on("click", (event) => selectAt(event.point));
