@@ -6,6 +6,7 @@ import {
 } from "@maplibre/maplibre-gl-style-spec";
 import { describe, expect, it } from "vitest";
 import {
+  blockSizeAt,
   buildStyle,
   CLASSES,
   COLORS,
@@ -65,6 +66,17 @@ describe("FILL_COLOR", () => {
     );
     // A block with a few addresses is in the lowest class, not the gray one.
     expect(fillColor({ housing_unit_addresses: 1, block_size: 512 })).toBe(color(CLASSES[0].color));
+  });
+});
+
+describe("blockSizeAt", () => {
+  it("follows the archive's zoom levels", () => {
+    expect(blockSizeAt(12)).toBe(1);
+    expect(blockSizeAt(9)).toBe(1);
+    expect(blockSizeAt(8.99)).toBe(2);
+    expect(blockSizeAt(8)).toBe(2);
+    expect(blockSizeAt(7.5)).toBe(4);
+    expect(blockSizeAt(0)).toBe(512);
   });
 });
 

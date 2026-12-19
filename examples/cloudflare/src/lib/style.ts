@@ -58,6 +58,15 @@ export const FILL_COLOR: ExpressionSpecification = [
   ] as ExpressionSpecification,
 ];
 
+/**
+ * The block size that the map shows at a zoom level. MapLibre draws a vector
+ * source with 512-pixel tiles from tile zoom level floor(zoom), and the archive
+ * has 1 km cells from CELL_ZOOM up, overzoomed past its last level, 10.
+ */
+export function blockSizeAt(zoom: number): number {
+  return zoom >= CELL_ZOOM ? 1 : 2 ** (CELL_ZOOM - Math.floor(zoom));
+}
+
 /** Matches the copies of one feature in every tile, or no feature. */
 export function selectedFilter(gridId: string | null): FilterSpecification {
   return ["==", ["get", "grid_id"], gridId ?? ""];

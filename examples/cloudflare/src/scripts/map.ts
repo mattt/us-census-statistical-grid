@@ -12,7 +12,7 @@ import { FetchSource, PMTiles, Protocol } from "pmtiles";
 import { formatAngle, formatBytes, formatCount, formatPercent } from "../lib/format.ts";
 import { gridBearing, regionAt } from "../lib/grid-angle.ts";
 import { MeteredSource, type Meter } from "../lib/metered-source.ts";
-import { buildStyle, CELL_ZOOM, selectedFilter } from "../lib/style.ts";
+import { blockSizeAt, buildStyle, CELL_ZOOM, selectedFilter } from "../lib/style.ts";
 
 // The size of grid_2026-11.pmtiles, which both data sources serve.
 const ARCHIVE_BYTES = 118_097_466;
@@ -62,27 +62,33 @@ map.addControl(new AttributionControl({ compact: true }));
 map.on("mousemove", "grid", () => (map.getCanvas().style.cursor = "pointer"));
 map.on("mouseleave", "grid", () => (map.getCanvas().style.cursor = ""));
 
-map.on("click", (event) => {
-  const [feature] = map.queryRenderedFeatures(event.point, { layers: ["grid"] });
-  const props = feature?.properties;
+// The selected feature's block size. A feature with the same grid_id at
+// another zoom level is a different block, so a change of block size clears it.
+let selectedSize: number | null = null;
+
+function select(props: Record<string, unknown> | null) {
   const filter = selectedFilter(props ? String(props["grid_id"]) : null);
   map.setFilter("selected-casing", filter);
   map.setFilter("selected", filter);
-  if (!props) {
-    cell.hidden = true;
-    cellHint.hidden = false;
-    return;
-  }
-  const size = Number(props["block_size"]);
+  selectedSize = props ? Number(props["block_size"]) : null;
+  cell.hidden = props === null;
+  cellHint.hidden = props !== null;
+  if (!props || selectedSize === null) return;
   element("cell-id").textContent = String(props["grid_id"]);
   element("cell-kind").textContent =
-    size === 1
+    selectedSize === 1
       ? "1 km cell"
-      : `Block of ${size} by ${size} cells, zoom in to level ${CELL_ZOOM} for cells`;
+      : `Block of ${selectedSize} by ${selectedSize} cells, zoom in to level ${CELL_ZOOM} for cells`;
   element("cell-housing").textContent = formatCount(Number(props["housing_unit_addresses"]));
   element("cell-group").textContent = formatCount(Number(props["group_quarters_addresses"]));
-  cell.hidden = false;
-  cellHint.hidden = true;
+}
+
+map.on("click", (event) => {
+  const [feature] = map.queryRenderedFeatures(event.point, { layers: ["grid"] });
+  select(feature?.properties ?? null);
+});
+map.on("zoom", () => {
+  if (selectedSize !== null && blockSizeAt(map.getZoom()) !== selectedSize) select(null);
 });
 
 // The grid's angle at the center of the view, and a button that turns the map
