@@ -8,87 +8,68 @@
 
 const PREFIX = "data/";
 
-// Browsers may reuse a response for a day. A new upload under the same key
-// changes the ETag, and the PMTiles library then reloads the archive.
+// Browsers may reuse a response for a day. Upload a new archive under a new
+// key, such as data/2027-05/..., rather than over the old one.
 const CACHE_CONTROL = "public, max-age=86400";
 
+type ByteRange = { offset: number; length: number };
+
 export default {
-  async fetch(request, env): Promise<Response> {
-    const key = objectKey(new URL(request.url).pathname);
-    if (key === null) return status(404);
-    if (request.method !== "GET" && request.method !== "HEAD") {
-      return status(405, { Allow: "GET, HEAD" });
-    }
+  fetch: (request, env) => serve(request, env.GRID),
+} satisfies ExportedHandler<Env>;
 
-    // HEAD reads only the metadata, and RFC 9110 defines Range for GET alone.
-    let range = request.method === "GET" ? parseRange(request.headers.get("Range")) : null;
-    let { object, unsatisfiable } = await read(env.GRID, key, request.method, range);
-    if (object === null) return status(404);
+/**
+ * Answers one request in five steps, with at most two R2 operations:
+ * head() in step 3 and get() in step 5.
+ */
+export async function serve(request: Request, bucket: R2Bucket): Promise<Response> {
+  // 1. Path.
+  const key = objectKey(new URL(request.url).pathname);
+  if (key === null) return status(404);
 
-    // A Range with an If-Range that does not name the current object asks for
-    // the whole object instead (RFC 9110, section 13.1.5). Browsers send If-Range
-    // when they complete a partial response from their cache.
-    if (range !== null && !ifRangeMatches(request.headers.get("If-Range"), object.httpEtag)) {
-      if ("body" in object) await object.body.cancel();
-      range = null;
-      ({ object, unsatisfiable } = await read(env.GRID, key, request.method, null));
-      if (object === null) return status(404);
-    }
+  // 2. Method.
+  if (request.method !== "GET" && request.method !== "HEAD") {
+    return status(405, { Allow: "GET, HEAD" });
+  }
 
+  try {
+    // 3. Metadata, then the preconditions (RFC 9110, section 13.2.2).
+    const meta = await bucket.head(key);
+    if (meta === null) return status(404);
     const headers = new Headers({
       "Accept-Ranges": "bytes",
       "Cache-Control": CACHE_CONTROL,
-      "Content-Type": object.httpMetadata?.contentType ?? "application/octet-stream",
-      ETag: object.httpEtag,
+      "Content-Type": meta.httpMetadata?.contentType ?? "application/octet-stream",
+      ETag: meta.httpEtag,
       "X-Content-Type-Options": "nosniff",
     });
-    const body = "body" in object ? object.body : null;
+    const precondition = evaluatePreconditions(request.headers, meta.httpEtag);
+    if (precondition !== null) return new Response(null, { status: precondition, headers });
+    headers.set("Content-Length", String(meta.size));
+    if (request.method === "HEAD") return new Response(null, { headers });
 
-    // Preconditions come before the range, in the order of RFC 9110, section 13.2.2.
-    const precondition = evaluatePreconditions(request.headers, object.httpEtag);
-    if (precondition !== null) {
-      await body?.cancel();
-      return new Response(null, { status: precondition, headers });
-    }
-    if (unsatisfiable) {
-      return status(416, { "Content-Range": `bytes */${object.size}` });
+    // 4. Range, which applies only if If-Range is absent or names this version
+    // (RFC 9110, sections 13.1.5 and 14.2).
+    const range = ifRangeMatches(request.headers.get("If-Range"), meta.httpEtag)
+      ? parseRange(request.headers.get("Range"), meta.size)
+      : null;
+    if (range === "unsatisfiable") {
+      return status(416, { "Content-Range": `bytes */${meta.size}` });
     }
 
-    // R2 gives the offset and length of the bytes in the body, even for a suffix range.
-    const served = object.range;
-    if (range && served && "offset" in served && served.offset !== undefined) {
-      const length = served.length ?? object.size - served.offset;
-      if (length < object.size) {
-        const last = served.offset + length - 1;
-        headers.set("Content-Range", `bytes ${served.offset}-${last}/${object.size}`);
-        headers.set("Content-Length", String(length));
-        return new Response(body, { status: 206, headers });
-      }
-    }
-    headers.set("Content-Length", String(object.size));
-    return new Response(body, { status: 200, headers });
-  },
-} satisfies ExportedHandler<Env>;
-
-/** Reads the object, or only its metadata for HEAD or an unsatisfiable range. */
-async function read(
-  bucket: R2Bucket,
-  key: string,
-  method: string,
-  range: R2Range | "unsatisfiable" | null,
-): Promise<{ object: R2Object | R2ObjectBody | null; unsatisfiable: boolean }> {
-  if (method === "HEAD" || range === "unsatisfiable") {
-    return { object: await bucket.head(key), unsatisfiable: range === "unsatisfiable" };
-  }
-  try {
-    return { object: await bucket.get(key, range ? { range } : {}), unsatisfiable: false };
+    // 5. Bytes, only from the version that step 3 saw. If the object changed
+    // in between, R2 returns no body, and the client can try again.
+    const onlyIf = { etagMatches: meta.etag };
+    const object = await bucket.get(key, range ? { onlyIf, range } : { onlyIf });
+    if (object === null || !("body" in object)) return status(503);
+    if (range === null) return new Response(object.body, { headers });
+    const last = range.offset + range.length - 1;
+    headers.set("Content-Range", `bytes ${range.offset}-${last}/${meta.size}`);
+    headers.set("Content-Length", String(range.length));
+    return new Response(object.body, { status: 206, headers });
   } catch (error) {
-    // R2 throws for a range that starts at or past the end of the object.
-    // Its message differs between Cloudflare and the local simulator,
-    // so the Worker compares the range with the object's size instead.
-    const object = await bucket.head(key);
-    if (object === null || !startsPastEnd(range, object.size)) throw error;
-    return { object, unsatisfiable: true };
+    console.error({ message: "R2 read failed", key, error: String(error) });
+    return status(503);
   }
 }
 
@@ -103,27 +84,33 @@ export function objectKey(pathname: string): string | null {
 }
 
 /**
- * Parses a Range header with one byte range, as RFC 9110, section 14.1.2, defines it.
- * Returns null for no header, another unit, several ranges, or a malformed range,
- * which the Worker ignores, and "unsatisfiable" for the empty suffix "bytes=-0".
+ * Resolves a Range header with one byte range against the object's size
+ * (RFC 9110, section 14.1.2). Returns the bytes to send, "unsatisfiable" for 416,
+ * or null to send the whole object: for no header, another unit, several ranges,
+ * a malformed range, or a range that covers the whole object.
  */
-export function parseRange(header: string | null): R2Range | "unsatisfiable" | null {
-  const match = header?.trim().match(/^bytes=(\d*)-(\d*)$/);
+export function parseRange(
+  header: string | null,
+  size: number,
+): ByteRange | "unsatisfiable" | null {
+  // Range units are case-insensitive (RFC 9110, section 14.1).
+  const match = header?.match(/^bytes=\s*(\d*)-(\d*)\s*$/i);
   if (!match) return null;
   const [, first = "", last = ""] = match;
+  // A numeral too long for an exact Number becomes a larger float or Infinity,
+  // never a smaller one, so each comparison with the size stays correct.
   if (first === "") {
     if (last === "") return null;
     const suffix = Number(last);
-    return suffix === 0 ? "unsatisfiable" : { suffix };
+    if (suffix === 0) return "unsatisfiable";
+    return suffix >= size ? null : { offset: size - suffix, length: suffix };
   }
-  const offset = Number(first);
-  if (last === "") return { offset };
-  const end = Number(last);
-  return end < offset ? null : { offset, length: end - offset + 1 };
-}
-
-function startsPastEnd(range: R2Range | null, size: number): boolean {
-  return range !== null && "offset" in range && (range.offset ?? 0) >= size;
+  const start = Number(first);
+  if (last !== "" && Number(last) < start) return null;
+  if (start >= size) return "unsatisfiable";
+  const end = last === "" ? size - 1 : Math.min(Number(last), size - 1);
+  if (start === 0 && end === size - 1) return null;
+  return { offset: start, length: end - start + 1 };
 }
 
 /**
@@ -161,6 +148,7 @@ function opaque(tag: string): string {
   return tag.replace(/^W\//, "");
 }
 
+/** A response without the object, which no cache keeps. */
 function status(code: number, extra: Record<string, string> = {}): Response {
   return new Response(null, { status: code, headers: { "Cache-Control": "no-store", ...extra } });
 }

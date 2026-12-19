@@ -12,6 +12,10 @@
     "run_worker_first": ["/data/*"],
   },
   "r2_buckets": [{ "binding": "GRID", "bucket_name": "census-grid" }],
-  "observability": { "enabled": true, "traces": { "enabled": true } },
+  // Workers Logs keeps one event for each request and the Worker's R2 errors.
+  // Traces are off: they would record a span for each R2 call, which this
+  // Worker does not need, and add to the account's Observability usage
+  // (README.md, Cost).
+  "observability": { "enabled": true, "traces": { "enabled": false } },
   "dev": { "port": 8731 },
 }

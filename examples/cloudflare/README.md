@@ -106,24 +106,44 @@ The Worker (`worker/index.ts`) maps the path to an object key in the bucket boun
 `/data/2026-11/grid_2026-11.pmtiles` reads the key `data/2026-11/grid_2026-11.pmtiles`.
 It reads no key outside `data/`, and it never lists the bucket.
 
-- `GET` returns the object with 200, or one byte range with 206 and `Content-Range`.
-  A range that starts past the end gets 416 with `Content-Range: bytes */<size>`.
-  A request for several ranges gets the whole object.
-- `HEAD` returns the headers without reading the body.
-- `If-Match` and `If-None-Match` compare the request's tags with the object's ETag,
-  for 412 and 304.
-  `If-Range` keeps the range only when it names the current ETag;
-  browsers send it when they complete a cached partial response.
-- A missing object or a path outside `data/` gets 404,
-  and any other method gets 405 with `Allow: GET, HEAD`.
+The Worker answers each request in five steps:
 
-Every response with the object carries `Accept-Ranges: bytes`, the object's `ETag`,
+1. **Path.** A path outside `data/` gets 404.
+2. **Method.** A method other than `GET` and `HEAD` gets 405 with `Allow: GET, HEAD`.
+3. **Metadata and preconditions.** R2's `head()` gives the object's size and ETag,
+   or 404 for a missing object.
+   `If-Match` and `If-None-Match` compare the request's tags with the ETag,
+   for 412 and 304, in the order of RFC 9110, section 13.2.2.
+   `HEAD` ends here.
+4. **Range.** One byte range gets 206 with `Content-Range`,
+   and a range that ends past the object is shortened.
+   A range that starts past the end gets 416 with `Content-Range: bytes */<size>`.
+   The unit `bytes` is matched without regard to case.
+   `If-Range` keeps the range only when it names the current ETag;
+   browsers send it when they complete a cached partial response.
+   No `Range`, several ranges, a malformed range,
+   or a range that covers the whole object gets the whole object with 200.
+5. **Bytes.** R2's `get()` reads the range, or the whole object,
+   on the condition that the ETag is still the one from step 3.
+
+So a request makes at most two R2 operations, `head()` and `get()`,
+and both are Class B operations.
+The tests send every request through a bucket that records its calls,
+and they fail if any request makes a third call or a call other than these two.
+If R2 fails, or the object changes between steps 3 and 5,
+the Worker answers 503 and logs the error.
+
+Responses with the object, and 304 and 412,
+carry `Accept-Ranges: bytes`, the object's `ETag`,
 and `Cache-Control: public, max-age=86400`,
 so a browser reuses ranges for a day.
-A new upload under the same key changes the ETag,
-and the PMTiles library then reloads the archive.
-The 404, 405, and 416 responses carry `Cache-Control: no-store`;
-304 and 412 carry the object's headers.
+The 404, 405, 416, and 503 responses carry `Cache-Control: no-store`.
+Because browsers keep ranges for a day,
+put a new release under a new key, as the release in the path does,
+such as `data/2027-05/grid_2027-05.pmtiles`,
+and build the site with the new path.
+Replacing the object under the same key can leave a browser
+with ranges of the old archive.
 
 The Worker does not use the Cache API.
 The Cache API has no effect on a `*.workers.dev` deployment
@@ -132,7 +152,7 @@ which is where a first deployment of this example runs.
 [Workers Cache](https://developers.cloudflare.com/workers/cache/)
 bills every request to the Worker at the request rate,
 including requests for static assets, which are otherwise free.
-Each range request therefore reads from R2.
+Each request that reaches the Worker therefore reads from R2.
 
 ## Cost
 
@@ -140,38 +160,60 @@ These numbers come from Cloudflare's pages as read on 2026-12-19:
 [R2 pricing](https://developers.cloudflare.com/r2/pricing/),
 [Workers pricing](https://developers.cloudflare.com/workers/platform/pricing/),
 [Workers limits](https://developers.cloudflare.com/workers/platform/limits/),
-and [static assets billing](https://developers.cloudflare.com/workers/static-assets/billing-and-limitations/).
+[static assets billing](https://developers.cloudflare.com/workers/static-assets/billing-and-limitations/),
+and [Observability pricing](https://developers.cloudflare.com/observability/pricing/),
+which took effect on 2026-12-01.
 
-| Item                                             | Included              | Beyond that                                                                                           |
-| ------------------------------------------------ | --------------------- | ----------------------------------------------------------------------------------------------------- |
-| R2 storage                                       | 10 GB-month per month | $0.015 per GB-month; $0.0185 for subscriptions from 2027-01-01, and for existing ones from 2027-03-15 |
-| R2 Class A operations (uploads)                  | 1 million per month   | $4.50 per million                                                                                     |
-| R2 Class B operations (reads)                    | 10 million per month  | $0.36 per million                                                                                     |
-| R2 egress                                        | free                  | free                                                                                                  |
-| Requests to static assets                        | free and unlimited    | free                                                                                                  |
-| Requests to the Worker, Free plan                | 100,000 per day       | none: 429                                                                                             |
-| Requests to the Worker, Paid plan ($5 per month) | 10 million per month  | $0.30 per million                                                                                     |
+| Item                                             | Included                                                        | Beyond that                                                                                           |
+| ------------------------------------------------ | --------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| R2 storage                                       | 10 GB-month per month                                           | $0.015 per GB-month; $0.0185 for subscriptions from 2027-01-01, and for existing ones from 2027-03-15 |
+| R2 Class A operations (uploads)                  | 1 million per month                                             | $4.50 per million                                                                                     |
+| R2 Class B operations (reads)                    | 10 million per month                                            | $0.36 per million                                                                                     |
+| R2 egress                                        | free                                                            | free                                                                                                  |
+| Requests to static assets                        | free and unlimited                                              | free                                                                                                  |
+| Requests to the Worker, Free plan                | 100,000 per day                                                 | none: 429                                                                                             |
+| Requests to the Worker, Paid plan ($5 per month) | 10 million per month                                            | $0.30 per million                                                                                     |
+| Observability ingestion, Free plan               | 0.5 GB per day                                                  | none: ingestion stops until 00:00 UTC                                                                 |
+| Observability, Paid plan                         | 50 GB of ingestion and 10 GB-month of storage per billing cycle | $0.25 per GB; $0.10 per GB-month                                                                      |
 
-Each range request that the map makes is one request to the Worker
-and one R2 Class B operation.
-A request for a range past the end, or with an outdated `If-Range`, takes two.
+All of these allowances belong to the Cloudflare account,
+and every Worker, bucket, and tool in the account uses them together.
+The numbers below are what this example's own requests can use.
+
+Each request to the Worker makes at most two R2 Class B operations (see above).
+A request answered with 206 or 200 uses two;
+a `HEAD`, a 304, 412, or 416, or a missing object uses one;
+a path outside `data/` or another method uses none.
+A client can also ask for the whole 118 MB archive,
+with no `Range` header or with several ranges:
+that is one request and two operations, like a range request,
+and R2 does not charge for the bytes, because egress is free.
 The archive is 0.118 GB of storage, and its upload is a few Class A operations.
 
-On the Workers Free plan, this example cannot cost anything by itself.
-After 100,000 requests to the Worker in a day,
-Cloudflare answers `/data/*` with 429 until midnight UTC,
+On the Workers Free plan, the account's Workers run at most 100,000 times a day.
+After that, Cloudflare answers `/data/*` with 429 until midnight UTC,
 so the page loads but the map draws no cells.
-That is about 16,000 first views a day at 6 requests each,
+For this example alone, that is about 16,000 first views a day at 6 range requests each,
 or about 9,000 visits that also zoom to a city, at 11.
-At most 3.1 million requests a month reach R2,
-which is less than the 10 million Class B operations included.
-The account pays for R2 only if its other R2 use goes past the included amounts.
+In a 31-day month, 3.1 million requests make at most 6.2 million Class B operations,
+which is less than the 10 million that the account includes.
+The account pays for R2 reads only if its total use goes past the included amounts.
 
 On the Paid plan, beyond the included 10 million requests and 10 million Class B operations,
-each million range requests costs $0.30 for the Worker and $0.36 for R2, or $0.66.
+each million range requests costs $0.30 for the Worker and $0.72 for R2, or $1.02.
 That is about 91,000 visits that zoom to a city.
-CPU time is also billed past 30 million CPU milliseconds a month,
-and the Worker's CPU time per request has not been measured on Cloudflare.
+This leaves out CPU time, which is billed past 30 million CPU milliseconds a month
+and has not been measured on Cloudflare,
+and Workers Logs.
+
+`wrangler.jsonc` keeps Workers Logs on and traces off.
+Workers Logs stores one event for each request to the Worker,
+and an error event for each 503.
+On the Free plan, ingestion stops at the daily allowance and costs nothing.
+On the Paid plan, ingestion past 50 GB in a billing cycle costs $0.25 per GB,
+and storage past 10 GB-month costs $0.10 per GB-month.
+The size of one event has not been measured.
+To turn the logs off, set `observability.enabled` to `false`.
 
 ## Measurements
 
