@@ -17,7 +17,7 @@ class _Response(BytesIO):
         self.headers = {"Content-Length": str(len(data))}
 
 
-def test_unreadable_manifest_downloads_again(tmp_path, monkeypatch):
+def test_unreadable_manifest_downloads_again(tmp_path, monkeypatch, capsys):
     source = spatial_source(tmp_path, PRUSVI, 2026)
     source.path.parent.mkdir(parents=True)
     source.path.write_bytes(b"old")
@@ -26,6 +26,7 @@ def test_unreadable_manifest_downloads_again(tmp_path, monkeypatch):
     assert ensure_downloaded(source) == source.path
     assert source.path.read_bytes() == b"new data"
     assert json.loads(source.manifest.read_text())["size"] == len(b"new data")
+    assert f"saved {source.path} (8 B)" in capsys.readouterr().err
     # The manifest is valid now, so the next run uses the cache.
     monkeypatch.setattr(urllib.request, "urlopen", None)
     assert ensure_downloaded(source).read_bytes() == b"new data"

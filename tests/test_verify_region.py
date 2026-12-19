@@ -5,6 +5,7 @@ from conftest import FIXTURES, GRID_YEAR, RELEASE, write_prusvi_gpkg
 
 from census_grid.parquet import METADATA_KEY, build_region
 from census_grid.regions import region_for_alias
+from census_grid.units import format_size
 from census_grid.verify import verify_region
 
 PRUSVI = region_for_alias("PRUSVI")
@@ -31,7 +32,10 @@ def _failed(report):
 
 def test_verify_region_passes(con, built):
     gpkg, output = built
-    assert _failed(_verify(con, gpkg, output)) == []
+    report = _verify(con, gpkg, output)
+    assert _failed(report) == []
+    size = format_size(output.stat().st_size)
+    assert report.notes[0] == f"1 row groups of up to 16 rows; {size}"
 
 
 def _nullable(data_type: pa.DataType) -> pa.DataType:

@@ -22,6 +22,7 @@ import re
 import sys
 import threading
 import time
+from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 
 import duckdb
@@ -32,16 +33,18 @@ PORTLAND = (-122.80, 45.43, -122.50, 45.62)
 def format_size(size: int) -> str:
     """Format a size as `census_grid.units.format_size` does.
 
-    The script runs without the package, so it repeats the function.
+    The script runs without the package, so it repeats the function,
+    and a test compares the two.
     """
     if size < 1000:
         return f"{size} B"
-    value = float(size)
+    value = Decimal(size)
     for unit in ("kB", "MB", "GB", "TB"):
         value /= 1000
-        digits = 0 if value >= 99.95 else 1 if value >= 9.995 else 2
-        if round(value, digits) < 1000 or unit == "TB":
-            return f"{value:.{digits}f} {unit}"
+        digits = 0 if value >= Decimal("99.95") else 1 if value >= Decimal("9.995") else 2
+        rounded = value.quantize(Decimal(1).scaleb(-digits), rounding=ROUND_HALF_UP)
+        if rounded < 1000 or unit == "TB":
+            return f"{rounded} {unit}"
     raise AssertionError("unreachable")
 
 

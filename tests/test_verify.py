@@ -1,4 +1,5 @@
 import json
+import re
 import shutil
 
 import pyarrow.parquet as pq
@@ -130,10 +131,11 @@ needs_tools = pytest.mark.skipif(
 
 
 @needs_tools
-def test_verify_tiles_compares_the_settings(con, tmp_path):
+def test_verify_tiles_compares_the_settings(con, tmp_path, capsys):
     source = region_file(con, tmp_path)
     archive = tmp_path / "grid.pmtiles"
     build_tiles(con, [source], RELEASE, GRID_YEAR, archive, tmp_path / "work")
+    assert re.search(r"features \(\d+(\.\d+)? (B|kB|MB)\); running", capsys.readouterr().err)
     expected = TileSettings(RELEASE.label, GRID_YEAR, ["PRUSVI"])
     report = verify_tiles(con, archive, [source], expected)
     assert report.ok, [m for ok, m in report.checks if not ok]
