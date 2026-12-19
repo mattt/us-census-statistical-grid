@@ -2,7 +2,7 @@
 // Each test sends a request through the Worker's fetch handler.
 import { env, exports } from "cloudflare:workers";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { evaluatePreconditions, objectKey, parseRange } from "./index.ts";
+import { evaluatePreconditions, ifRangeMatches, objectKey, parseRange } from "./index.ts";
 
 const KEY = "data/2026-11/test.pmtiles";
 const URL = `https://example.com/${KEY}`;
@@ -97,8 +97,26 @@ describe("Range", () => {
     expect(await bytes(response)).toEqual(BYTES);
   });
 
-  it("ignores Range with If-Range", async () => {
+  it("returns the range when If-Range names the current ETag", async () => {
     const response = await get({ Range: "bytes=0-9", "If-Range": etag });
+    expect(response.status).toBe(206);
+    expect(response.headers.get("Content-Range")).toBe(`bytes 0-9/${SIZE}`);
+    expect(await bytes(response)).toEqual(BYTES.slice(0, 10));
+  });
+
+  it.each([
+    ["another ETag", '"other"'],
+    ["a weak ETag", "W/<etag>"],
+    ["a date", "Tue, 01 Dec 2026 00:00:00 GMT"],
+  ])("returns the whole object when If-Range is %s", async (_, tag) => {
+    const response = await get({ Range: "bytes=0-9", "If-Range": tag.replace("<etag>", etag) });
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Content-Range")).toBeNull();
+    expect(await bytes(response)).toEqual(BYTES);
+  });
+
+  it("returns the whole object for an unsatisfiable range when If-Range does not match", async () => {
+    const response = await get({ Range: `bytes=${SIZE}-`, "If-Range": '"other"' });
     expect(response.status).toBe(200);
     expect(await bytes(response)).toEqual(BYTES);
   });
@@ -203,6 +221,16 @@ describe("objectKey", () => {
     expect(objectKey("/data//x")).toBeNull();
     expect(objectKey("/data/../x")).toBeNull();
     expect(objectKey("/other/x")).toBeNull();
+  });
+});
+
+describe("ifRangeMatches", () => {
+  it("matches no header and the same strong tag only", () => {
+    expect(ifRangeMatches(null, '"a"')).toBe(true);
+    expect(ifRangeMatches('"a"', '"a"')).toBe(true);
+    expect(ifRangeMatches('"b"', '"a"')).toBe(false);
+    expect(ifRangeMatches('W/"a"', '"a"')).toBe(false);
+    expect(ifRangeMatches("Tue, 01 Dec 2026 00:00:00 GMT", '"a"')).toBe(false);
   });
 });
 

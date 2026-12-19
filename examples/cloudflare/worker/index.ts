@@ -21,29 +21,19 @@ export default {
     }
 
     // HEAD reads only the metadata, and RFC 9110 defines Range for GET alone.
-    // A Range with If-Range is also ignored, which RFC 9110 permits.
-    const range =
-      request.method === "GET" && !request.headers.has("If-Range")
-        ? parseRange(request.headers.get("Range"))
-        : null;
-
-    let object: R2Object | R2ObjectBody | null;
-    let unsatisfiable = range === "unsatisfiable";
-    if (request.method === "HEAD" || unsatisfiable) {
-      object = await env.GRID.head(key);
-    } else {
-      try {
-        object = await env.GRID.get(key, range ? { range } : {});
-      } catch (error) {
-        // R2 throws for a range that starts at or past the end of the object.
-        // Its message differs between Cloudflare and the local simulator,
-        // so the Worker compares the range with the object's size instead.
-        object = await env.GRID.head(key);
-        if (object === null || !startsPastEnd(range, object.size)) throw error;
-        unsatisfiable = true;
-      }
-    }
+    let range = request.method === "GET" ? parseRange(request.headers.get("Range")) : null;
+    let { object, unsatisfiable } = await read(env.GRID, key, request.method, range);
     if (object === null) return status(404);
+
+    // A Range with an If-Range that does not name the current object asks for
+    // the whole object instead (RFC 9110, section 13.1.5). Browsers send If-Range
+    // when they complete a partial response from their cache.
+    if (range !== null && !ifRangeMatches(request.headers.get("If-Range"), object.httpEtag)) {
+      if ("body" in object) await object.body.cancel();
+      range = null;
+      ({ object, unsatisfiable } = await read(env.GRID, key, request.method, null));
+      if (object === null) return status(404);
+    }
 
     const headers = new Headers({
       "Accept-Ranges": "bytes",
@@ -65,12 +55,12 @@ export default {
     }
 
     // R2 gives the offset and length of the bytes in the body, even for a suffix range.
-    const read = object.range;
-    if (range && read && "offset" in read && read.offset !== undefined) {
-      const length = read.length ?? object.size - read.offset;
+    const served = object.range;
+    if (range && served && "offset" in served && served.offset !== undefined) {
+      const length = served.length ?? object.size - served.offset;
       if (length < object.size) {
-        const last = read.offset + length - 1;
-        headers.set("Content-Range", `bytes ${read.offset}-${last}/${object.size}`);
+        const last = served.offset + length - 1;
+        headers.set("Content-Range", `bytes ${served.offset}-${last}/${object.size}`);
         headers.set("Content-Length", String(length));
         return new Response(body, { status: 206, headers });
       }
@@ -79,6 +69,28 @@ export default {
     return new Response(body, { status: 200, headers });
   },
 } satisfies ExportedHandler<Env>;
+
+/** Reads the object, or only its metadata for HEAD or an unsatisfiable range. */
+async function read(
+  bucket: R2Bucket,
+  key: string,
+  method: string,
+  range: R2Range | "unsatisfiable" | null,
+): Promise<{ object: R2Object | R2ObjectBody | null; unsatisfiable: boolean }> {
+  if (method === "HEAD" || range === "unsatisfiable") {
+    return { object: await bucket.head(key), unsatisfiable: range === "unsatisfiable" };
+  }
+  try {
+    return { object: await bucket.get(key, range ? { range } : {}), unsatisfiable: false };
+  } catch (error) {
+    // R2 throws for a range that starts at or past the end of the object.
+    // Its message differs between Cloudflare and the local simulator,
+    // so the Worker compares the range with the object's size instead.
+    const object = await bucket.head(key);
+    if (object === null || !startsPastEnd(range, object.size)) throw error;
+    return { object, unsatisfiable: true };
+  }
+}
 
 /** Returns the R2 key for a path under /data/, or null for any other path. */
 export function objectKey(pathname: string): string | null {
@@ -125,6 +137,15 @@ export function evaluatePreconditions(headers: Headers, etag: string): 304 | 412
   const ifNoneMatch = headers.get("If-None-Match");
   if (ifNoneMatch !== null && matches(ifNoneMatch, etag, "weak")) return 304;
   return null;
+}
+
+/**
+ * Evaluates If-Range (RFC 9110, section 13.1.5). The range applies with no If-Range,
+ * or when If-Range is a strong entity tag equal to the ETag. A weak tag or a date
+ * never matches, because the responses carry no Last-Modified.
+ */
+export function ifRangeMatches(header: string | null, etag: string): boolean {
+  return header === null || header.trim() === etag;
 }
 
 /** Compares a list of entity tags, or "*", with an ETag. */
