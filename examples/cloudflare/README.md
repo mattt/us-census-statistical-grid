@@ -4,7 +4,7 @@ This one-page site maps housing-unit addresses
 from the PMTiles archive `grid_2026-11.pmtiles`.
 The page reads only the parts of the 118 MB archive that the view needs,
 with HTTP range requests,
-and a meter beside the map counts those requests and their bytes.
+and a meter beside the map counts those reads and their bytes.
 Hugging Face serves the archive by default.
 On Cloudflare, a Worker serves it from R2.
 
@@ -116,8 +116,10 @@ It never lists the bucket or reads outside `data/`.
 Each request takes at most two R2 Class B operations.
 
 - Paths outside `data/` get 404.
+  So do keys over 1,024 characters and keys with `..`, an empty segment,
+  or a character other than a letter, a digit, `_`, `.`, `-`, and `/`.
   Methods other than `GET` and `HEAD` get 405 with `Allow: GET, HEAD`.
-  Neither reads R2.
+  None of these reads R2.
 - `HEAD` takes one `head()`.
 - `GET` takes one `get()` with the byte range from `Range`, if present.
   The unit `bytes` is case-insensitive.
@@ -151,11 +153,13 @@ The tests list the exact calls per request and fail on a third call
 or anything except `head()` and `get()`.
 They also check that the Worker cancels every unused R2 body, as for a 304.
 
-A fault before the response starts gets 503 and a log entry.
+A read that fails before the response starts gets 503 and a log entry.
 So does a change between `get()` calls.
 A change before the `head()` that follows a rejected range
-gets the answer for the new object, such as 404 after a deletion.
+gets the answer for the new object, such as 404 after a deletion,
+or 503 if the object now holds the range.
 A stream failure ends the response early, after the status goes out.
+A failed cancel gets a log entry, and the response still goes out.
 
 Responses 200, 206, and 304 carry `Accept-Ranges: bytes`, the object's `ETag`,
 and `Cache-Control: public, max-age=86400`.
@@ -164,6 +168,9 @@ Responses 404, 405, 412, 416, and 503 carry `Cache-Control: no-store`.
 Browsers reuse ranges for a day, so overwriting a key can leave stale ranges.
 Give each release a new key, such as `data/2027-05/grid_2027-05.pmtiles`,
 and rebuild the site with that path.
+The archive's size in `src/scripts/map.ts` (`ARCHIVE_BYTES`)
+and the size and release date in `src/pages/index.astro` are fixed text,
+so update them too.
 
 The Worker doesn't use the Cache API, which
 [has no effect](https://developers.cloudflare.com/r2/examples/cache-api/)
@@ -171,7 +178,7 @@ on `*.workers.dev`, where the first deployment runs.
 [Workers Cache](https://developers.cloudflare.com/workers/cache/)
 bills every Worker request at the request rate,
 including otherwise free static assets.
-Each `GET` or `HEAD` under `data/` that reaches the Worker therefore reads from R2.
+Each `GET` or `HEAD` for a valid key under `data/` therefore reads from R2.
 
 ## Cost
 
