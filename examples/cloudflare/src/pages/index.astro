@@ -17,10 +17,7 @@ import { CELL_ZOOM, CLASSES, GROUP_QUARTERS_ONLY } from "../lib/style.ts";
   <body>
     <header>
       <h1>U.S. Census Statistical Grid</h1>
-      <p>
-        Housing-unit addresses in 1 km cells, November 2026. The map reads one 118&nbsp;MB PMTiles
-        archive with HTTP range requests.
-      </p>
+      <p>Housing-unit addresses per 1 km cell, from one 118&nbsp;MB archive.</p>
     </header>
     <main>
       <div id="map" role="region" aria-label="Map of housing-unit addresses by grid cell">
@@ -48,15 +45,9 @@ import { CELL_ZOOM, CLASSES, GROUP_QUARTERS_ONLY } from "../lib/style.ts";
             </li>
           </ul>
           <p class="note">
-            From zoom level {CELL_ZOOM}, each square is one cell. Below it, each square is a block
-            of cells, colored by its total over the block's whole area, so water and other places
-            without cells lower its value. Cells without addresses are left out.
+            From zoom {CELL_ZOOM}, a square is a cell; below, a block averaged over its whole area.
           </p>
-          <p class="note">
-            The cells are squares in each region's own equal-area projection. With north up, they
-            look turned, by an angle that grows with the distance from the region's central
-            meridian.
-          </p>
+          <p class="note">Each region has its own projection, so grids look turned.</p>
           <p id="grid-angle" class="note"></p>
         </section>
 
@@ -73,19 +64,15 @@ import { CELL_ZOOM, CLASSES, GROUP_QUARTERS_ONLY } from "../lib/style.ts";
             <dd id="meter-share">0%</dd>
           </dl>
           <p class="note">
-            Reads are the parts of the archive that the map asked{" "}
-            <span id="archive-host">the data source</span> for, including parts that the browser had
-            in its cache. Returned counts the bytes of those parts that reached the map; a failed or
-            cancelled read adds none. The base map, place names, and font are files of this site,
-            and the meter does not count them.
+            Reads are archive parts fetched from <span id="archive-host">the data source</span>, not
+            counting the base map and font.
           </p>
         </section>
 
         <section aria-labelledby="cell-title" aria-live="polite">
           <h2 id="cell-title">Selected cell</h2>
           <p id="cell-hint" class="note">
-            Select a cell on the map to see its counts. From the keyboard, move the map with the
-            arrow keys and press Enter for the cell at its center.
+            Select a cell, or use the arrow keys and Enter.
           </p>
           <dl id="cell" class="cell" hidden>
             <dt>Grid ID</dt>

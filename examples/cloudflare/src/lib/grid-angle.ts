@@ -96,18 +96,17 @@ export function describeGridAngle(
   bearing: number,
 ): { target: number | null; text: string } {
   const region = regionAt(longitude, latitude);
-  if (region === null)
-    return { target: null, text: "No grid region is at the center of the view." };
+  if (region === null) return { target: null, text: "No grid region at the center." };
   const grid = gridBearing(region, longitude, latitude);
   const target = Math.abs(grid) < UPRIGHT_TOLERANCE ? 0 : grid;
   const angle = turn(target - bearing);
-  const where = `At the center of the view (${region.name}), the grid`;
+  const where = `${region.name} grid at the center:`;
   if (Math.abs(angle) < UPRIGHT_TOLERANCE) {
-    return { target, text: `${where} is upright on the screen.` };
+    return { target, text: `${where} upright on screen.` };
   }
   const direction = angle < 0 ? "counterclockwise" : "clockwise";
   return {
     target,
-    text: `${where} is turned ${formatAngle(Math.abs(angle))} ${direction} on the screen.`,
+    text: `${where} turned ${formatAngle(Math.abs(angle))} ${direction} on screen.`,
   };
 }

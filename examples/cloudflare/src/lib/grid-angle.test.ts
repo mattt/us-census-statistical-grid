@@ -44,36 +44,34 @@ describe("gridBearing", () => {
 });
 
 describe("describeGridAngle", () => {
-  const where = "At the center of the view (Contiguous United States), the grid";
+  const where = "Contiguous United States grid at the center:";
 
   it("gives the grid's angle on the screen for the map's bearing", () => {
     expect(describeGridAngle(-122.68, 45.52, 0)).toEqual({
       target: expect.closeTo(-16.033, 3),
-      text: `${where} is turned 16° counterclockwise on the screen.`,
+      text: `${where} turned 16° counterclockwise on screen.`,
     });
-    expect(describeGridAngle(-122.68, 45.52, -16.033).text).toBe(
-      `${where} is upright on the screen.`,
-    );
+    expect(describeGridAngle(-122.68, 45.52, -16.033).text).toBe(`${where} upright on screen.`);
     expect(describeGridAngle(-71.06, 42.36, 0).text).toMatch(/turned 15\.\d° clockwise/);
   });
 
   it("does not call a turned map north up where the grid runs north", () => {
     expect(describeGridAngle(-96.05, 40, 0)).toEqual({
       target: 0,
-      text: `${where} is upright on the screen.`,
+      text: `${where} upright on screen.`,
     });
     expect(describeGridAngle(-96.05, 40, 45).text).toBe(
-      `${where} is turned 45° counterclockwise on the screen.`,
+      `${where} turned 45° counterclockwise on screen.`,
     );
     expect(describeGridAngle(-96.05, 40, -170).text).toBe(
-      `${where} is turned 170° clockwise on the screen.`,
+      `${where} turned 170° clockwise on screen.`,
     );
   });
 
   it("has no target where no region is", () => {
     expect(describeGridAngle(-140, 35, 0)).toEqual({
       target: null,
-      text: "No grid region is at the center of the view.",
+      text: "No grid region at the center.",
     });
   });
 });
