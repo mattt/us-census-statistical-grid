@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import cells from "./grid-cells.json" with { type: "json" };
-import { gridBearing, regionAt } from "./grid-angle.ts";
+import { describeGridAngle, gridBearing, regionAt } from "./grid-angle.ts";
 
 /**
  * The bearing of a cell's west edge, from its south end to its north end, as
@@ -27,16 +27,51 @@ describe("gridBearing", () => {
     expect(Math.abs(bearing - edgeBearing(edge))).toBeLessThan(0.001);
   });
 
-  it("turns the Portland cell about 16 degrees west of north", () => {
-    const cell = cells.find(({ gridId }) => gridId === "CN_0383_0324")!;
-    const [lon, lat] = cell.center as [number, number];
-    expect(gridBearing(regionAt(lon, lat)!, lon, lat)).toBeCloseTo(-16.08, 1);
+  it("turns the grid 16.03 degrees counterclockwise at Portland", () => {
+    // The page's view of Portland, #10/45.52/-122.68. As an azimuth on the
+    // ellipsoid, CN_0383_0324's west edge runs 16.09 degrees west of north
+    // (pyproj's Geod on GRS 1980, from its corners in grid-cells.json); on this
+    // Web Mercator map, which the function gives, the angle is 16.03 degrees.
+    expect(gridBearing(regionAt(-122.68, 45.52)!, -122.68, 45.52)).toBeCloseTo(-16.033, 3);
+  });
+
+  it("is positive west of the central meridian in American Samoa", () => {
+    const region = regionAt(-170.7, -14.3)!;
+    expect(region.prefix).toBe("AS");
+    expect(gridBearing(region, region.centralMeridian - 1, -14.3)).toBeGreaterThan(0);
+  });
+});
+
+describe("describeGridAngle", () => {
+  it("gives the sentence that the page shows", () => {
+    expect(describeGridAngle(-122.68, 45.52)).toEqual({
+      target: expect.closeTo(-16.033, 3),
+      text: "At the center of the view (Contiguous United States), the grid is turned 16° counterclockwise from north on this map.",
+    });
+    expect(describeGridAngle(-71.06, 42.36).text).toMatch(/turned 15\.\d° clockwise/);
+  });
+
+  it("has no target where north up is upright or no region is", () => {
+    expect(describeGridAngle(-96.05, 40)).toEqual({
+      target: null,
+      text: "At the center of the view (Contiguous United States), the grid is upright on this north-up map.",
+    });
+    expect(describeGridAngle(-140, 35)).toEqual({
+      target: null,
+      text: "No grid region is at the center of the view.",
+    });
   });
 });
 
 describe("regionAt", () => {
   it("finds no region in the open ocean", () => {
     expect(regionAt(-140, 35)).toBeNull();
+  });
+
+  it("keeps a point within half a degree of a region's cell centers in it", () => {
+    // The westernmost cell center in the contiguous United States is at -124.853151.
+    expect(regionAt(-125.2, 40)?.prefix).toBe("CN");
+    expect(regionAt(-125.4, 40)).toBeNull();
   });
 
   it("finds Alaska on both sides of the antimeridian", () => {

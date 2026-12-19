@@ -11,6 +11,7 @@
 // J. P. Snyder, Map Projections: A Working Manual (USGS, 1987), pages 101-102.
 // The tests compare the result with the corners of real cells (grid-cells.json).
 
+import { formatAngle } from "./format.ts";
 import regions from "./regions.json" with { type: "json" };
 
 export type Region = (typeof regions)[number];
@@ -43,7 +44,10 @@ export function regionAt(longitude: number, latitude: number): Region | null {
 
 /**
  * The map bearing, in degrees clockwise from north, at which the region's
- * grid is upright at the point. Negative west of the central meridian.
+ * grid is upright at the point: the angle between north and the grid on this
+ * Web Mercator map, not the azimuth on the ellipsoid. North of the equator it
+ * is negative west of the central meridian; in American Samoa, south of the
+ * equator, the cone opens the other way, and the sign is reversed.
  */
 export function gridBearing(region: Region, longitude: number, latitude: number): number {
   const flattening = 1 / region.inverseFlattening;
@@ -70,4 +74,32 @@ export function gridBearing(region: Region, longitude: number, latitude: number)
   // scales north-south distances by (1 - e²) / (1 - e² sin² φ) relative to east-west.
   const mercator = (1 - e2) / (1 - e2 * Math.sin(phi) ** 2);
   return degrees(Math.atan((Math.tan(convergence) / k ** 2) * mercator));
+}
+
+// Below this angle, the grid is upright on a north-up map, as far as the page
+// shows angles (to a tenth of a degree), and the button to turn it is off.
+export const UPRIGHT_TOLERANCE = 0.05;
+
+/**
+ * The bearing that makes the grid upright at the point, or null where no
+ * region is or where north up is already upright, and the sentence that the
+ * page shows for it.
+ */
+export function describeGridAngle(
+  longitude: number,
+  latitude: number,
+): { target: number | null; text: string } {
+  const region = regionAt(longitude, latitude);
+  if (region === null)
+    return { target: null, text: "No grid region is at the center of the view." };
+  const bearing = gridBearing(region, longitude, latitude);
+  const where = `At the center of the view (${region.name}), the grid`;
+  if (Math.abs(bearing) < UPRIGHT_TOLERANCE) {
+    return { target: null, text: `${where} is upright on this north-up map.` };
+  }
+  const direction = bearing < 0 ? "counterclockwise" : "clockwise";
+  return {
+    target: bearing,
+    text: `${where} is turned ${formatAngle(Math.abs(bearing))} ${direction} from north on this map.`,
+  };
 }
