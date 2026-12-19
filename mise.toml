@@ -147,8 +147,14 @@ run = "node_modules/.bin/vitest run"
 description = "Put a PMTiles archive in the local R2 bucket that example:preview reads"
 dir = "examples/cloudflare"
 depends = ["example:setup"]
-usage = 'arg "<file>" help="Path to grid_2026-11.pmtiles"'
-run = 'node_modules/.bin/wrangler r2 object put census-grid/data/2026-11/grid_2026-11.pmtiles --local --file "${usage_file?}"'
+usage = 'arg "<file>" help="Path to grid_2026-11.pmtiles, absolute or relative to the current directory"'
+# The task runs in examples/cloudflare, so a relative path is resolved against
+# the directory where `mise run` started.
+run = '''
+file="${usage_file?}"
+case "$file" in /*) ;; *) file="$MISE_ORIGINAL_CWD/$file" ;; esac
+node_modules/.bin/wrangler r2 object put census-grid/data/2026-11/grid_2026-11.pmtiles --local --file "$file"
+'''
 
 [tasks."example:preview"]
 description = "Build the site to read the archive from /data/ and serve it with the Worker on http://localhost:8731/"

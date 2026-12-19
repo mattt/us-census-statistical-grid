@@ -308,7 +308,8 @@ brew bundle
 mise install
 ```
 
-mise installs Python and [uv](https://docs.astral.sh/uv/).
+mise installs Python, [uv](https://docs.astral.sh/uv/),
+and Node.js, which only the example site in `examples/cloudflare` uses.
 uv installs dependencies from `uv.lock`.
 
 ### All regions

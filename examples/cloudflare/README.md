@@ -36,22 +36,25 @@ It is a full URL, or a path on the site's own origin.
 ## Run with the Worker and a local R2 bucket
 
 To try the Cloudflare setup without an account,
-download the archive and check it against the repository's checksums:
+download the archive and check it against its SHA-256 checksum,
+in a directory outside the repository:
 
 ```sh
-curl -LO https://huggingface.co/datasets/mattt/us-census-statistical-grid/resolve/main/2026-11/grid_2026-11.pmtiles
-shasum -a 256 grid_2026-11.pmtiles   # 0b1befc0fbf561488d682e4cdc20aedb3677c82ffc3c8c6359919d302e7807a3
+ARCHIVE="$PWD/grid_2026-11.pmtiles"
+curl -L -o "$ARCHIVE" https://huggingface.co/datasets/mattt/us-census-statistical-grid/resolve/main/2026-11/grid_2026-11.pmtiles
+shasum -a 256 "$ARCHIVE"   # 0b1befc0fbf561488d682e4cdc20aedb3677c82ffc3c8c6359919d302e7807a3
 ```
 
-Then, from the repository root:
+Then, in the same shell, from the repository:
 
 ```sh
-mise run example:upload:local path/to/grid_2026-11.pmtiles
+mise run example:upload:local "$ARCHIVE"
 mise run example:preview
 ```
 
 and open <http://localhost:8731/>.
-`example:upload:local` puts the archive in a bucket that Wrangler simulates
+`example:upload:local` also takes a path relative to the current directory.
+It puts the archive in a bucket that Wrangler simulates
 under `examples/cloudflare/.wrangler/`.
 `example:preview` builds the site with
 `PUBLIC_PMTILES_URL=/data/2026-11/grid_2026-11.pmtiles`
@@ -60,25 +63,30 @@ and serves it with `wrangler dev`, which runs the Worker in the local Workers ru
 ## Deploy
 
 These steps need a Cloudflare account with R2 turned on,
-and `npx wrangler login` once.
+`npx wrangler login` once,
+and the archive from the download and checksum step above, with `ARCHIVE` set to its path.
 Run them in `examples/cloudflare`, after `mise run example:setup`.
 
 1. Create the bucket:
 
    ```sh
-   npx wrangler r2 bucket create census-grid
+   npx wrangler r2 bucket create census-grid --update-config=false
    ```
 
-   To use another name, change `bucket_name` in `wrangler.jsonc` as well.
+   Without `--update-config=false`, Wrangler asks whether to add the bucket to `wrangler.jsonc`.
+   Answer no: the file already binds it as `GRID`, and the Worker reads that name.
+   To use another bucket name, change `bucket_name` in `wrangler.jsonc` as well.
 
 2. Upload the archive under the `data/` prefix:
 
    ```sh
    npx wrangler r2 object put census-grid/data/2026-11/grid_2026-11.pmtiles \
-     --file path/to/grid_2026-11.pmtiles --remote
+     --file "$ARCHIVE" --remote
    ```
 
    Wrangler uploads objects up to 315 MB, and the archive is 118 MB.
+   Put a later release under its own key, such as `data/2027-05/grid_2027-05.pmtiles`,
+   rather than over this one (see below).
 
 3. Build the site to read the archive from its own origin:
 
