@@ -1,0 +1,45 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      # Let mise read the repository's mise.toml without a prompt.
+      MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # The tile tests run tippecanoe and pmtiles, and skip when either is missing.
+      # The Ubuntu image has Homebrew, which installs the same formulae as the Brewfile.
+      - name: Install tippecanoe and pmtiles
+        run: |
+          brew=/home/linuxbrew/.linuxbrew/bin/brew
+          "$brew" install tippecanoe pmtiles
+          echo "$("$brew" --prefix)/bin" >> "$GITHUB_PATH"
+
+      - name: Show the tile tools' versions
+        run: |
+          tippecanoe --version
+          pmtiles version
+
+      # Installs Python and uv at the versions in mise.toml.
+      - uses: jdx/mise-action@v5
+
+      # Ruff, ty, and pytest, after `uv sync --locked`, as locally.
+      - name: Check
+        run: mise run check
