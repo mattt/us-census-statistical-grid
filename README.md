@@ -1,6 +1,6 @@
-# census-grid
+# us-census-statistical-grid
 
-A small pipeline that converts the
+This repository holds `census-grid`, a small pipeline that converts the
 [U.S. Census Bureau Statistical Grid](https://www.census.gov/geographies/grids.html)
 and its address counts to GeoParquet and PMTiles.
 
