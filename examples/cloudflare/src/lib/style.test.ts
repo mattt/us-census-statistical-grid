@@ -24,8 +24,8 @@ const FILL_COLOR_SPEC: StylePropertySpecification = {
   overridable: false,
 };
 
-function fillColor(properties: Record<string, number>): string {
-  const parsed = expression.createExpression(FILL_COLOR, "fill-color", FILL_COLOR_SPEC);
+function fillColor(properties: Record<string, number>, paint: unknown = FILL_COLOR): string {
+  const parsed = expression.createExpression(paint, "fill-color", FILL_COLOR_SPEC);
   if (parsed.result !== "success") throw new Error(JSON.stringify(parsed.value));
   const value = parsed.value.evaluate({ zoom: 9 }, { type: "Polygon", properties }) as Color;
   return value.toString();
@@ -42,6 +42,26 @@ describe("buildStyle", () => {
     });
     expect(style.sources["basemap"]).toMatchObject({ data: "https://example.com/basemap.json" });
     expect(style.glyphs).toBe("https://example.com/fonts/{fontstack}/{range}.pbf");
+  });
+});
+
+describe("the grid layer", () => {
+  it("colors each class from its lower bound, as the legend says", () => {
+    const style = buildStyle("https://example.com/", "https://example.org/grid.pmtiles");
+    const grid = style.layers.find((layer) => layer.id === "grid");
+    const paint = grid?.type === "fill" ? grid.paint?.["fill-color"] : undefined;
+    for (const [i, { min, color: hex }] of CLASSES.entries()) {
+      expect(fillColor({ housing_unit_addresses: min || 1, block_size: 1 }, paint)).toBe(
+        color(hex),
+      );
+      if (i > 0) {
+        const below = { housing_unit_addresses: min - 0.5, block_size: 1 };
+        expect(fillColor(below, paint)).toBe(color(CLASSES[i - 1]!.color));
+      }
+    }
+    expect(fillColor({ housing_unit_addresses: 0, block_size: 1 }, paint)).toBe(
+      color(GROUP_QUARTERS_ONLY.color),
+    );
   });
 });
 

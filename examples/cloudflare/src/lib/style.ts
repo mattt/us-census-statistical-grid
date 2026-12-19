@@ -19,13 +19,14 @@ export const DENSITY: ExpressionSpecification = [
 // lighter from class to class, also for readers with a common color vision
 // deficiency, so the order of the classes stays readable. Every class has a
 // contrast ratio of at least 3:1 with the land and the water (style.test.ts).
+// Each class starts at its min, which belongs to it and not to the class below.
 export const CLASSES = [
   { min: 0, color: "#2e6f8e", label: "Under 10" },
-  { min: 10, color: "#23888e", label: "10 to 50" },
-  { min: 50, color: "#1fa187", label: "50 to 250" },
-  { min: 250, color: "#3bbb75", label: "250 to 500" },
-  { min: 500, color: "#73d056", label: "500 to 1,000" },
-  { min: 1000, color: "#b8de29", label: "1,000 to 2,500" },
+  { min: 10, color: "#23888e", label: "10 to under 50" },
+  { min: 50, color: "#1fa187", label: "50 to under 250" },
+  { min: 250, color: "#3bbb75", label: "250 to under 500" },
+  { min: 500, color: "#73d056", label: "500 to under 1,000" },
+  { min: 1000, color: "#b8de29", label: "1,000 to under 2,500" },
   { min: 2500, color: "#fde725", label: "2,500 or more" },
 ] as const;
 
