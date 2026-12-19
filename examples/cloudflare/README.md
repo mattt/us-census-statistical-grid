@@ -1,0 +1,247 @@
+# Census grid map on Cloudflare
+
+This example is a one-page site that maps the grid's housing-unit addresses
+from the PMTiles archive, `grid_2026-11.pmtiles`.
+The page reads only the parts of the 118 MB archive that the view needs,
+with HTTP range requests,
+and a meter beside the map counts those requests and their bytes.
+By default the page reads the archive from Hugging Face;
+deployed to Cloudflare, it reads the archive from an R2 bucket through a small Worker.
+
+The site is [Astro](https://astro.build/) with
+[MapLibre GL JS](https://maplibre.org/) and the
+[`pmtiles`](https://github.com/protomaps/PMTiles/tree/main/js) library.
+The base map, place names, and font are files in the site itself,
+so the page calls no map service.
+
+## Run locally
+
+From the repository root:
+
+```sh
+mise install
+mise run example:dev
+```
+
+Then open <http://localhost:4731/>.
+`mise install` installs Node.js 24 with the repository's other tools,
+and `example:dev` installs the packages with `npm ci` before it starts Astro.
+Press Ctrl-C to stop the server.
+This page reads the archive from Hugging Face, which answers range requests
+and allows them from any origin.
+
+The archive's location is one build setting, `PUBLIC_PMTILES_URL`.
+It is a full URL, or a path on the site's own origin.
+
+## Run with the Worker and a local R2 bucket
+
+To try the Cloudflare setup without an account,
+download the archive and check it against the repository's checksums:
+
+```sh
+curl -LO https://huggingface.co/datasets/mattt/us-census-statistical-grid/resolve/main/2026-11/grid_2026-11.pmtiles
+shasum -a 256 grid_2026-11.pmtiles   # 0b1befc0fbf561488d682e4cdc20aedb3677c82ffc3c8c6359919d302e7807a3
+```
+
+Then, from the repository root:
+
+```sh
+mise run example:upload:local path/to/grid_2026-11.pmtiles
+mise run example:preview
+```
+
+and open <http://localhost:8731/>.
+`example:upload:local` puts the archive in a bucket that Wrangler simulates
+under `examples/cloudflare/.wrangler/`.
+`example:preview` builds the site with
+`PUBLIC_PMTILES_URL=/data/2026-11/grid_2026-11.pmtiles`
+and serves it with `wrangler dev`, which runs the Worker in the local Workers runtime.
+
+## Deploy
+
+These steps need a Cloudflare account with R2 turned on,
+and `npx wrangler login` once.
+Run them in `examples/cloudflare`, after `mise run example:setup`.
+
+1. Create the bucket:
+
+   ```sh
+   npx wrangler r2 bucket create census-grid
+   ```
+
+   To use another name, change `bucket_name` in `wrangler.jsonc` as well.
+
+2. Upload the archive under the `data/` prefix:
+
+   ```sh
+   npx wrangler r2 object put census-grid/data/2026-11/grid_2026-11.pmtiles \
+     --file path/to/grid_2026-11.pmtiles --remote
+   ```
+
+   Wrangler uploads objects up to 315 MB, and the archive is 118 MB.
+
+3. Build the site to read the archive from its own origin:
+
+   ```sh
+   PUBLIC_PMTILES_URL=/data/2026-11/grid_2026-11.pmtiles mise run example:build
+   ```
+
+4. Deploy the Worker with the site:
+
+   ```sh
+   npx wrangler deploy
+   ```
+
+The site cannot hold the archive as a static asset,
+because Workers static assets accept files up to 25 MiB,
+and they answer a range request with the whole file
+([limits](https://developers.cloudflare.com/workers/platform/limits/#static-assets),
+[range requests](https://developers.cloudflare.com/workers/static-assets/billing-and-limitations/#range-requests)).
+
+## What the Worker does
+
+`wrangler.jsonc` runs the Worker for `/data/*` only;
+Workers static assets serve the page, its scripts, the base map, and the font.
+The Worker (`worker/index.ts`) maps the path to an object key in the bucket bound as `GRID`:
+`/data/2026-11/grid_2026-11.pmtiles` reads the key `data/2026-11/grid_2026-11.pmtiles`.
+It reads no key outside `data/`, and it never lists the bucket.
+
+- `GET` returns the object with 200, or one byte range with 206 and `Content-Range`.
+  A range that starts past the end gets 416 with `Content-Range: bytes */<size>`.
+  A request for several ranges gets the whole object.
+- `HEAD` returns the headers without reading the body.
+- `If-Match` and `If-None-Match` compare the request's tags with the object's ETag,
+  for 412 and 304.
+  `If-Range` keeps the range only when it names the current ETag;
+  browsers send it when they complete a cached partial response.
+- A missing object or a path outside `data/` gets 404,
+  and any other method gets 405 with `Allow: GET, HEAD`.
+
+Every response with the object carries `Accept-Ranges: bytes`, the object's `ETag`,
+and `Cache-Control: public, max-age=86400`,
+so a browser reuses ranges for a day.
+A new upload under the same key changes the ETag,
+and the PMTiles library then reloads the archive.
+The 404, 405, and 416 responses carry `Cache-Control: no-store`;
+304 and 412 carry the object's headers.
+
+The Worker does not use the Cache API.
+The Cache API has no effect on a `*.workers.dev` deployment
+([R2 Cache API example](https://developers.cloudflare.com/r2/examples/cache-api/)),
+which is where a first deployment of this example runs.
+[Workers Cache](https://developers.cloudflare.com/workers/cache/)
+bills every request to the Worker at the request rate,
+including requests for static assets, which are otherwise free.
+Each range request therefore reads from R2.
+
+## Cost
+
+These numbers come from Cloudflare's pages as read on 2026-12-19:
+[R2 pricing](https://developers.cloudflare.com/r2/pricing/),
+[Workers pricing](https://developers.cloudflare.com/workers/platform/pricing/),
+[Workers limits](https://developers.cloudflare.com/workers/platform/limits/),
+and [static assets billing](https://developers.cloudflare.com/workers/static-assets/billing-and-limitations/).
+
+| Item                                             | Included              | Beyond that                                                                                           |
+| ------------------------------------------------ | --------------------- | ----------------------------------------------------------------------------------------------------- |
+| R2 storage                                       | 10 GB-month per month | $0.015 per GB-month; $0.0185 for subscriptions from 2027-01-01, and for existing ones from 2027-03-15 |
+| R2 Class A operations (uploads)                  | 1 million per month   | $4.50 per million                                                                                     |
+| R2 Class B operations (reads)                    | 10 million per month  | $0.36 per million                                                                                     |
+| R2 egress                                        | free                  | free                                                                                                  |
+| Requests to static assets                        | free and unlimited    | free                                                                                                  |
+| Requests to the Worker, Free plan                | 100,000 per day       | none: 429                                                                                             |
+| Requests to the Worker, Paid plan ($5 per month) | 10 million per month  | $0.30 per million                                                                                     |
+
+Each range request that the map makes is one request to the Worker
+and one R2 Class B operation.
+A request for a range past the end, or with an outdated `If-Range`, takes two.
+The archive is 0.118 GB of storage, and its upload is a few Class A operations.
+
+On the Workers Free plan, this example cannot cost anything by itself.
+After 100,000 requests to the Worker in a day,
+Cloudflare answers `/data/*` with 429 until midnight UTC,
+so the page loads but the map draws no cells.
+That is about 16,000 first views a day at 6 requests each,
+or about 9,000 visits that also zoom to a city, at 11.
+At most 3.1 million requests a month reach R2,
+which is less than the 10 million Class B operations included.
+The account pays for R2 only if its other R2 use goes past the included amounts.
+
+On the Paid plan, beyond the included 10 million requests and 10 million Class B operations,
+each million range requests costs $0.30 for the Worker and $0.36 for R2, or $0.66.
+That is about 91,000 visits that zoom to a city.
+CPU time is also billed past 30 million CPU milliseconds a month,
+and the Worker's CPU time per request has not been measured on Cloudflare.
+
+## Measurements
+
+On 2026-12-19, headless Chrome at 1280 by 800 pixels opened the page with an empty cache,
+waited for the map to settle, and then moved to Portland, Oregon (`#10/45.52/-122.68`).
+The meter's numbers matched Chrome's own count of 206 responses and their bytes.
+
+| Source                                               | View                       | Range requests | Bytes received | Share of the archive |
+| ---------------------------------------------------- | -------------------------- | -------------: | -------------: | -------------------: |
+| Hugging Face, with `mise run example:dev`            | first view                 |              6 |        87.5 kB |                0.07% |
+|                                                      | after the move to Portland |             11 |         146 kB |                0.12% |
+| Worker and local R2, with `mise run example:preview` | first view                 |              6 |        87.5 kB |                0.07% |
+|                                                      | after the move to Portland |             11 |         146 kB |                0.12% |
+
+The counts are totals for the visit; the bytes are 87,457 and 145,835.
+Hugging Face answers each request with a 302 to its storage and then a 206;
+the meter counts the request once.
+These runs were local, and a deployed Worker has not been measured.
+
+The meter counts archive reads only.
+The page also loads files from the site itself, which the meter does not count:
+
+| File                                                                  |   Bytes |    gzip |  Brotli |
+| --------------------------------------------------------------------- | ------: | ------: | ------: |
+| `basemap.json`: land, lakes, borders, and place names                 | 789,769 | 210,284 | 134,249 |
+| `fonts/Noto Sans Regular/0-255.pbf`, for every label                  |  76,044 |  45,960 |  35,612 |
+| `fonts/Noto Sans Regular/256-511.pbf`, only for the label "Utqiaġvik" | 127,726 |  62,260 |  46,455 |
+
+The compressed sizes are from `gzip -9` and `brotli -q 11` on this computer;
+what Cloudflare sends depends on its own compression settings.
+
+## The grid's angle on the map
+
+The grid's cells are squares in each region's Albers equal-area projection,
+so on this north-up Web Mercator map they look turned
+by the angle between the projection's grid north and true north.
+The page states that angle for the center of the view,
+and a button turns the map so that the grid is upright there.
+Over the bounding box of the contiguous United States' cell centers,
+the angle runs from 17.6° counterclockwise at the west edge
+to 17.8° clockwise at the east edge;
+at Portland it is 16.1° counterclockwise.
+These values come from `gridBearing` in `src/lib/grid-angle.ts`,
+evaluated on a lattice of 201 by 201 points over the bounds in `src/lib/regions.json`,
+with each region's projection parameters as the published GeoParquet files record them.
+The tests compare `gridBearing` with the west edges of real cells in all six regions,
+transformed by PROJ.
+
+## Generated files
+
+- `src/lib/regions.json` and `src/lib/grid-cells.json` come from `scripts/regions.py`,
+  which reads the published GeoParquet files with DuckDB.
+  Run it from the repository root with `uv run python examples/cloudflare/scripts/regions.py`.
+- `public/basemap.json` comes from `scripts/basemap.ts`
+  and [Natural Earth 5.1.2](https://github.com/nvkelso/natural-earth-vector/tree/v5.1.2/geojson).
+  The script's header lists the five files that it reads.
+- The glyph files are Noto Sans Regular from
+  [protomaps/basemaps-assets](https://github.com/protomaps/basemaps-assets)
+  at commit `028c18f713baecad011301ff7a69acc39bcc2ae7`.
+
+## Checks
+
+`mise run example:check` runs Oxlint, oxfmt, `astro check`, `tsc` for the Worker,
+and the Vitest tests.
+The Worker's tests run in the local Workers runtime against a simulated R2 bucket.
+
+## Credits
+
+The base map and place names are from [Natural Earth](https://www.naturalearthdata.com/),
+which is in the public domain.
+Noto Sans is licensed under the SIL Open Font License; see `public/fonts/OFL.txt`.
+The grid and its counts are from the U.S. Census Bureau,
+which does not endorse this map.
