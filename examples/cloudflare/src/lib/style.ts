@@ -7,8 +7,9 @@ export const GRID_LAYER = "grid";
 export const CELL_ZOOM = 9;
 
 // Housing-unit addresses per square kilometer. A cell is 1 km², so at zoom 9
-// and above this is the cell's count. A block's sum is divided by its area,
-// block_size², so that one scale serves every zoom level.
+// and above this is the cell's count. A block's sum is divided by its whole
+// area, block_size², also where it has no cells, such as over water, so that
+// one scale serves every zoom level.
 export const DENSITY: ExpressionSpecification = [
   "/",
   ["get", "housing_unit_addresses"],

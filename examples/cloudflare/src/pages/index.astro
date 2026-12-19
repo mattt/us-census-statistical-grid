@@ -49,7 +49,8 @@ import { CELL_ZOOM, CLASSES, GROUP_QUARTERS_ONLY } from "../lib/style.ts";
           </ul>
           <p class="note">
             From zoom level {CELL_ZOOM}, each square is one cell. Below it, each square is a block
-            of cells, colored by its average. Cells without addresses are left out.
+            of cells, colored by its total over the block's whole area, so water and other places
+            without cells lower its value. Cells without addresses are left out.
           </p>
           <p class="note">
             The cells are squares in each region's own equal-area projection. On this north-up map,
