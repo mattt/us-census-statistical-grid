@@ -47,11 +47,26 @@ const protocol = new Protocol();
 protocol.add(new PMTiles(new MeteredSource(new FetchSource(archiveUrl), showMeter)));
 addProtocol("pmtiles", protocol.tile);
 
+// MapLibre ignores a view in the URL that is outside the limits below, and
+// shows the default bounds instead. Keep such a view, such as
+// #-0.5/18.25/-66.45 or #10/40/-96/45/60, with the zoom raised to 0 and
+// without the pitch.
+const view = window.location.hash.slice(1).split("/");
+if (view.length >= 3) {
+  view[0] = String(Math.max(0, Number(view[0])));
+  history.replaceState(null, "", `#${view.slice(0, 4).join("/")}`);
+}
+
 const map = new MapLibreMap({
   container: "map",
   style: buildStyle(window.location.href, archiveUrl),
   bounds: [-125, 24, -66, 50],
+  // Zoom 0 has the archive's largest blocks, and blockSizeAt() expects no
+  // zoom below it. The grid's angle on the screen assumes a flat, unpitched
+  // map, so pitch is off, also for a pitch in the URL.
+  minZoom: 0,
   maxZoom: 12,
+  maxPitch: 0,
   // Keep the view in the URL, such as #10/45.52/-122.68, so that a view can be shared.
   hash: true,
   attributionControl: false,
