@@ -85,14 +85,14 @@ from datasets import load_dataset
 counts = load_dataset("mattt/us-census-statistical-grid", "counts", split="release_2026_11")
 ```
 
-DuckDB can read just the required row groups over HTTP.
+You can also [query the files over HTTP with DuckDB](https://github.com/mattt/us-census-statistical-grid#example-queries).
 
-`sha256sum --check` and `shasum -a 256 --check` read `SHA256SUMS`.
-The seven Parquet files are the same bytes on every build
-from the same sources, code, and locked dependency versions,
-so their checksums let you confirm a [rebuild](https://github.com/mattt/us-census-statistical-grid#checksums).
-The tile archive's bytes differ between builds,
-so its checksum identifies only this published build.
+Run `sha256sum --check SHA256SUMS` or `shasum -a 256 --check SHA256SUMS`
+in the release directory to verify the downloads.
+You can [check a rebuild](https://github.com/mattt/us-census-statistical-grid#checksums)
+against the Parquet checksums.
+The order of features in a tile can change between builds,
+so the PMTiles checksum applies only to the published archive.
 
 ## Schema
 
@@ -121,10 +121,9 @@ Each region's `geo` metadata includes its full Albers equal-area conic projectio
 in PROJJSON (converted from GeoPackage WKT by GDAL)
 but omits the projected CRS identifier.
 
-CONUS uses `NAD83 / Conus Albers` on North American Datum 1983 (EPSG 6269).
-pyproj 3.8.0 with PROJ 9.8.1 identifies it as EPSG:5070
-and finds the two equal when ignoring axis order.
-Check with your PROJ version before relying on this.
+CONUS uses `NAD83 / Conus Albers`.
+Ignoring axis order, pyproj identifies this projection as EPSG:5070.
+Check the axis order before using that code.
 The other five regions use an unnamed datum on the GRS 1980 ellipsoid.
 
 ## Vector tiles
@@ -147,13 +146,11 @@ especially at low levels.
 
 ## Coverage
 
-Parquet gives exact totals only for whole cells.
-In the November 2026 release, 47,447 cells list more than one state.
-For example, `CN_1373_3476` touches Kentucky and Ohio,
-and its 14 housing-unit addresses aren't split by state.
-Where a state's cells all list that state alone, as in Alaska,
-their sums are the state's totals;
-where cells list more than one state, you can't get exact state totals.
+Counts apply to whole cells.
+For example, cell `CN_1373_3476` has 14 housing-unit addresses,
+but the data doesn't say how many are in Kentucky and how many are in Ohio.
+You can sum cells for an exact state total only when none of the state's cells
+cross a state line, as in Alaska.
 
 The Census Bureau notes two intentional gaps along the Rio Grande
 and cells extending past the 12-nautical-mile limit.
@@ -181,17 +178,12 @@ The converted files in this dataset are released under
 
 [`census-grid`](https://github.com/mattt/us-census-statistical-grid) downloads the sources, joins them with DuckDB,
 writes GeoParquet with pyarrow, and builds tiles with tippecanoe.
-The build requires a one-to-one match between cells and count rows
-and sums matching `TOTAL` in each region.
+Each cell must match exactly one count row,
+and the regional sums must match the Census Bureau's totals.
 
-[Checks](https://github.com/mattt/us-census-statistical-grid#checks) compare GeoParquet with the sources for row counts, joins, sums,
-every value, missing required values, and square sizes and positions.
-They compare the counts file with regional files row by row.
-
-For zoom levels 0 to 5, checks compare IDs, block sizes, and integer counts
-in the union of all tiles against GeoParquet, without checking tile assignment.
-At every zoom level, they check the features in the 3 by 3 tiles
-around one place in each region,
-and, in the center tile, the bounding boxes of the polygons
-of the expected blocks whose rectangles lie wholly inside that tile.
-They do not decode every tile at zoom levels 6 to 10.
+The [verification commands](https://github.com/mattt/us-census-statistical-grid#checks)
+compare each GeoParquet row with the Census files
+and each row in the counts file with the regional files.
+They check feature IDs, block sizes, and address counts
+across all tiles at zoom levels 0 to 5 and in samples at higher levels.
+Position checks cover only a sample of bounding boxes.

@@ -21,14 +21,7 @@ from census_grid.regions import REGIONS, Region
 from census_grid.release import Release
 
 ROW_GROUP_SIZE = 32_768
-"""Rows per row group.
-
-The rows follow a Hilbert curve, so one row group covers a compact area
-of about 33,000 km² at most.
-For a query for the cells around Portland, Oregon, over HTTP,
-this size read fewer bytes than 8,192, 16,384, or 65,536 rows,
-both for sums of counts and for every column;
-see the README."""
+"""Hilbert order groups nearby cells so readers can skip distant row groups."""
 
 ZSTD_LEVEL = 9
 GEOPARQUET_VERSION = "1.1.0"
