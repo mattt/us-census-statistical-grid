@@ -1,43 +1,51 @@
 # Census grid map on Cloudflare
 
-This map shows housing-unit addresses per square kilometer.
-At zoom level 9 and above, each square represents a 1 km grid cell.
-At lower zoom levels, the map shows the average density across each block
-of cells.
+![Housing-unit addresses per square kilometer in Portland, Oregon, with north up and one grid cell selected.](map.webp)
 
-The map uses HTTP range requests to read only the parts of
-`grid_2026-11.pmtiles` it needs for the current view.
-The meter counts archive reads and bytes returned, including cache hits.
-Hugging Face serves the archive by default.
-On Cloudflare, a Worker serves it from R2.
+This example maps housing-unit addresses per square kilometer
+using the [U.S. Census Bureau's Statistical Grid](../../README.md).
+You can try it with the PMTiles archive on Hugging Face
+or serve the archive from Cloudflare R2 with a Worker.
 
-The site uses [Astro](https://astro.build/),
-[MapLibre GL JS](https://maplibre.org/),
-and [`pmtiles`](https://github.com/protomaps/PMTiles/tree/main/js).
-It serves its own base map, place names, and font without a map service.
+## Try the map
 
-## Run locally
-
-Start in the repository root.
+Start [Astro](https://astro.build/) from the repository root.
+You don't need a Cloudflare account or a local copy of the archive.
 
 ```sh
 mise install
 mise run example:dev
 ```
 
-`example:dev` runs `npm ci` as needed before starting Astro.
-Open <http://localhost:4731/>.
-Press Ctrl-C to stop the server.
+Open the [map of Portland, Oregon](http://localhost:4731/#9.35/45.53/-122.67)
+and select a square to see its grid ID and address counts.
+At zoom level 9 and above, each square covers 1 km².
+Zoom out to see blocks of cells.
+A block's color shows the average density across its area, including water.
+Select the block to see its totals.
 
-To use another archive, set `PUBLIC_PMTILES_URL` to a full URL
+As you pan, watch **Archive reads this visit**.
+[MapLibre GL JS](https://maplibre.org/) uses
+[`pmtiles`](https://github.com/protomaps/PMTiles/tree/main/js)
+to read just the parts of the archive it needs with HTTP range requests.
+The meter includes reads from the browser cache.
+The site serves its own base map, place names, and font.
+
+Open <http://localhost:4731/> for the national view.
+To stop Astro, run `mise exec -- npx astro dev stop` in `examples/cloudflare`.
+
+### Use another archive
+
+Set `PUBLIC_PMTILES_URL` to a full URL
 or a same-origin path before you start or build the site.
 An external host must allow cross-origin range requests.
 Add the host to `connect-src` in `examples/cloudflare/public/_headers`.
 
-## Run with the Worker and a local R2 bucket
+## Download the archive for R2
 
-No Cloudflare account is needed.
-Download the archive outside the repository and check its SHA-256 checksum.
+For local R2 testing or deployment, start in a directory outside the repository
+and download the 118 MB archive.
+Check that the SHA-256 checksum matches the one below.
 
 ```sh
 ARCHIVE="$PWD/grid_2026-11.pmtiles"
@@ -45,21 +53,29 @@ curl -L -o "$ARCHIVE" https://huggingface.co/datasets/mattt/us-census-statistica
 shasum -a 256 "$ARCHIVE"   # 0b1befc0fbf561488d682e4cdc20aedb3677c82ffc3c8c6359919d302e7807a3
 ```
 
-In the same shell, change to the repository root.
-Upload the archive to Wrangler's simulated R2 bucket and start the preview.
+Keep the same shell open so `ARCHIVE` stays set.
+You can [deploy](#deploy) without running the local preview.
+
+## Test the Worker with local R2
+
+Wrangler simulates an R2 bucket on your computer.
+You don't need a Cloudflare account.
+From the repository root, load the archive and start the preview.
 
 ```sh
 mise run example:upload:local "$ARCHIVE"
 mise run example:preview
 ```
 
+`example:preview` builds the site and runs the Worker with `wrangler dev`.
 Open <http://localhost:8731/>.
-The preview runs the Worker locally with `wrangler dev`.
+Under **Archive reads this visit**, check that the source is `localhost:8731`.
 
 ## Deploy
 
-You need a Cloudflare account with R2 enabled
-and `ARCHIVE` set to the verified archive's path.
+You need a Cloudflare account with R2 enabled.
+If you opened a new shell, set `ARCHIVE` to the absolute path
+of the [verified archive](#download-the-archive-for-r2).
 
 Run `mise run example:setup` from the repository root.
 Then change to `examples/cloudflare` and log in with
@@ -76,14 +92,13 @@ Then change to `examples/cloudflare` and log in with
    and use the same name in the upload command.
 
 2. Upload the archive under `data/`.
-   Wrangler accepts files up to 315 MB.
 
    ```sh
    mise exec -- npx wrangler r2 object put census-grid/data/2026-11/grid_2026-11.pmtiles \
      --file "$ARCHIVE" --remote
    ```
 
-3. Build the site for same-origin requests.
+3. Build the site so the map requests the archive from the Worker.
 
    ```sh
    PUBLIC_PMTILES_URL=/data/2026-11/grid_2026-11.pmtiles mise run example:build
@@ -103,12 +118,12 @@ The 118 MB archive exceeds the
 Static assets also return the whole file for
 [range requests](https://developers.cloudflare.com/workers/static-assets/billing-and-limitations/#range-requests).
 
-The Worker handles `GET` and `HEAD` requests under `/data/` only.
-For a single valid byte range, it normally reads just that range from R2.
-If the archive has changed since the client's `If-Range` ETag,
-the Worker returns the full archive.
-A `GET` request with no range, a malformed range header, or multiple ranges
-returns the whole archive.
+The Worker handles only `GET` and `HEAD` requests under `/data/`.
+For a `GET` with a single valid byte range,
+the Worker normally reads just that range from R2.
+It returns the whole archive if the range is missing or malformed,
+the request specifies multiple ranges,
+or the request includes an `If-Range` header that doesn't match the current ETag.
 
 Browsers can cache ranges for a day.
 To avoid mixing old and new data, give each release a new R2 key
@@ -159,7 +174,9 @@ Press it again to put north at the top.
 
 ## Checks
 
-Run `mise run example:check` to lint the code, check types, and run tests.
+From the repository root, run `mise run example:check` to check formatting,
+lint the code, check types, and run tests.
+Worker tests use a simulated R2 bucket.
 
 ## Credits
 
